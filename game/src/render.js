@@ -41,6 +41,66 @@ const SKY_FRAGMENT = `
   }
 `;
 
+// Saplings borrow the palette of the form they will become, so the player can read what
+// is growing before it matures.
+const PLANT_LOOKS = {
+  flowers: { stem: 0x4c9a2a, leaf: 0x6abe30, bud: 0xf7c744 },
+  tree: { stem: 0x8a5a2b, leaf: 0x6abe30, bud: 0x4c9a2a },
+  bush: { stem: 0x4c9a2a, leaf: 0x5aa82c, bud: 0x7fe7ff },
+};
+
+// Crack progress: one deterministic branching pattern, revealed a segment at a time and
+// stamped onto all six faces of the aimed block.
+const CRACK_LINES = (() => {
+  let state = 0x2f6e2b1d;
+  const rnd = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+  const segments = [];
+  const walk = (x, y, angle, steps) => {
+    for (let i = 0; i < steps; i++) {
+      const length = 0.07 + rnd() * 0.1;
+      const nx = Math.min(0.94, Math.max(0.06, x + Math.cos(angle) * length));
+      const ny = Math.min(0.94, Math.max(0.06, y + Math.sin(angle) * length));
+      segments.push([x, y, nx, ny]);
+      x = nx;
+      y = ny;
+      angle += (rnd() - 0.5) * 0.9;
+    }
+  };
+  walk(0.5, 0.5, rnd() * Math.PI * 2, 11);
+  walk(0.5, 0.5, rnd() * Math.PI * 2, 8);
+  walk(0.5, 0.5, rnd() * Math.PI * 2, 6);
+  return segments;
+})();
+
+const CRACK_FACES = [
+  { axis: 'x', sign: 1 },
+  { axis: 'x', sign: -1 },
+  { axis: 'y', sign: 1 },
+  { axis: 'y', sign: -1 },
+  { axis: 'z', sign: 1 },
+  { axis: 'z', sign: -1 },
+];
+
+function crackPoint(face, u, v, out) {
+  const e = 0.004;
+  if (face.axis === 'x') {
+    out[0] = face.sign > 0 ? 1 + e : -e;
+    out[1] = v;
+    out[2] = u;
+  } else if (face.axis === 'y') {
+    out[0] = u;
+    out[1] = face.sign > 0 ? 1 + e : -e;
+    out[2] = v;
+  } else {
+    out[0] = u;
+    out[1] = v;
+    out[2] = face.sign > 0 ? 1 + e : -e;
+  }
+}
+
 const COLORS = {
   nightTop: new THREE.Color(0x07102a),
   dayTop: new THREE.Color(0x5ab6ef),
@@ -164,6 +224,12 @@ export class GameRenderer {
 
     this.unitOctahedron = new THREE.OctahedronGeometry(0.5, 0);
     this.chunkMeshes = new Map();
+    this.plantMeshes = new Map();
+    this.plantGroup = new THREE.Group();
+    this.plantMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    this.scene.add(this.plantGroup);
+    this.crackCache = new Map();
+    this.sparkles = [];
 
     this.buildSky();
     this.buildLights();
@@ -178,6 +244,15 @@ export class GameRenderer {
     this.highlight.visible = false;
     this.scene.add(this.highlight);
 
+    this.crack = new THREE.LineSegments(
+      new THREE.BufferGeometry(),
+      new THREE.LineBasicMaterial({ color: 0x101a20, transparent: true, opacity: 0.8 }),
+    );
+    this.crack.visible = false;
+    this.crack.frustumCulled = false;
+    this.scene.add(this.crack);
+
+    this.buildSparkles();
     this.updateDayCycle(0);
   }
 
@@ -353,10 +428,19 @@ export class GameRenderer {
       }
     });
 
-    if (builder.positions.length === 0) return;
+    const key = `${cx},${cz}`;
+    if (builder.positions.length === 0) {
+      // A fully mined-out chunk must lose its mesh, or it keeps drawing the old island.
+      const stale = this.chunkMeshes.get(key);
+      if (stale) {
+        this.scene.remove(stale);
+        stale.geometry.dispose();
+        this.chunkMeshes.delete(key);
+      }
+      return;
+    }
 
     const geometry = builder.toGeometry();
-    const key = `${cx},${cz}`;
     const existing = this.chunkMeshes.get(key);
     if (existing) {
       existing.geometry.dispose();
@@ -445,12 +529,199 @@ export class GameRenderer {
   }
 
   setHighlight(hit) {
-    if (hit) {
+    if (!hit) {
+      this.highlight.visible = false;
+      return;
+    }
+    const { x, y, z } = this.highlight.position;
+    if (!this.highlight.visible || x !== hit.x + 0.5 || y !== hit.y + 0.5 || z !== hit.z + 0.5) {
       this.highlight.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
       this.highlight.visible = true;
-    } else {
-      this.highlight.visible = false;
     }
+  }
+
+  // ---------- crack stages ----------
+
+  crackGeometry(stage) {
+    const cached = this.crackCache.get(stage);
+    if (cached) return cached;
+    const total = CRACK_LINES.length;
+    const shown = Math.max(1, Math.ceil((total * stage) / CONFIG.mining.crackStages));
+    const inset = 0.06;
+    const span = 1 - inset * 2;
+    const positions = [];
+    const a = [0, 0, 0];
+    const b = [0, 0, 0];
+    for (let i = 0; i < shown; i++) {
+      const [x1, y1, x2, y2] = CRACK_LINES[i];
+      const u1 = inset + x1 * span;
+      const v1 = inset + y1 * span;
+      const u2 = inset + x2 * span;
+      const v2 = inset + y2 * span;
+      for (const face of CRACK_FACES) {
+        crackPoint(face, u1, v1, a);
+        crackPoint(face, u2, v2, b);
+        positions.push(a[0], a[1], a[2], b[0], b[1], b[2]);
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    this.crackCache.set(stage, geometry);
+    return geometry;
+  }
+
+  setCrack(hit, stage) {
+    if (!hit || stage <= 0) {
+      this.crack.visible = false;
+      return;
+    }
+    const geometry = this.crackGeometry(stage);
+    if (this.crack.geometry !== geometry) this.crack.geometry = geometry;
+    this.crack.position.set(hit.x, hit.y, hit.z);
+    this.crack.visible = true;
+  }
+
+  // ---------- planted saplings ----------
+
+  // Built local to the plant's base so the whole thing can sway from its stem.
+  buildPlantGeometry(plant) {
+    const looks = PLANT_LOOKS[plant.form] ?? PLANT_LOOKS.flowers;
+    const stage = Math.min(plant.stage, 2);
+    const heights = [0.5, 0.86, 1.26];
+    const widths = [0.09, 0.13, 0.17];
+    const color = new THREE.Color();
+    const builder = new GeometryBuilder();
+
+    const height = heights[stage];
+    const width = widths[stage];
+    color.setHex(looks.stem);
+    builder.box(0, height / 2, 0, width, height, width, color);
+
+    const leafY = [0.26, 0.46, 0.6][stage];
+    const leafSize = [0.22, 0.32, 0.46][stage];
+    color.setHex(looks.leaf);
+    builder.box(leafSize * 0.75, leafY, 0, leafSize * 1.5, 0.06, leafSize * 0.7, color);
+    builder.box(-leafSize * 0.75, leafY + 0.16, 0, leafSize * 1.5, 0.06, leafSize * 0.7, color);
+    if (stage >= 1) {
+      builder.box(0, leafY + 0.26, leafSize * 0.75, leafSize * 1.1, 0.06, leafSize * 1.3, color);
+    }
+    if (stage >= 2) {
+      builder.box(0, leafY + 0.46, -leafSize * 0.75, leafSize * 1.1, 0.06, leafSize * 1.3, color);
+    }
+    if (stage >= 1) {
+      color.setHex(looks.bud);
+      const bud = stage === 1 ? 0.16 : 0.28;
+      builder.box(0, height + bud * 0.35, 0, bud, bud, bud, color);
+    }
+    return builder.toGeometry();
+  }
+
+  updatePlant(plant) {
+    const geometry = this.buildPlantGeometry(plant);
+    let mesh = this.plantMeshes.get(plant.id);
+    if (mesh) {
+      mesh.geometry.dispose();
+      mesh.geometry = geometry;
+    } else {
+      mesh = new THREE.Mesh(geometry, this.plantMaterial);
+      mesh.castShadow = true;
+      this.plantGroup.add(mesh);
+      this.plantMeshes.set(plant.id, mesh);
+    }
+    mesh.position.set(plant.x + 0.5, plant.y, plant.z + 0.5);
+    mesh.userData.sway = plant.sway ?? 0;
+  }
+
+  removePlant(plant) {
+    const mesh = this.plantMeshes.get(plant.id);
+    if (!mesh) return;
+    this.plantGroup.remove(mesh);
+    mesh.geometry.dispose();
+    this.plantMeshes.delete(plant.id);
+  }
+
+  // ---------- sparkles ----------
+
+  // A soft round glow drawn into a canvas, so sparkles read as light instead of squares.
+  buildSparkleTexture() {
+    const size = 64;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const gradient = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    gradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    gradient.addColorStop(0.35, 'rgba(255, 245, 196, 0.85)');
+    gradient.addColorStop(1, 'rgba(255, 238, 168, 0)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, size, size);
+    return new THREE.CanvasTexture(canvas);
+  }
+
+  buildSparkles() {
+    const count = CONFIG.render.sparkleCount;
+    this.sparkPositions = new Float32Array(count * 3);
+    this.sparkGeometry = new THREE.BufferGeometry();
+    this.sparkGeometry.setAttribute('position', new THREE.BufferAttribute(this.sparkPositions, 3));
+    this.sparkGeometry.setDrawRange(0, 0);
+    this.sparkMaterial = new THREE.PointsMaterial({
+      color: 0xfff3b8,
+      size: 0.24,
+      map: this.buildSparkleTexture(),
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.sparkPoints = new THREE.Points(this.sparkGeometry, this.sparkMaterial);
+    this.sparkPoints.frustumCulled = false;
+    this.scene.add(this.sparkPoints);
+  }
+
+  spawnSparkles(x, y, z, count = 10, spread = 0.5) {
+    const limit = CONFIG.render.sparkleCount;
+    for (let i = 0; i < count; i++) {
+      if (this.sparkles.length >= limit) return;
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 0.4 + Math.random() * 1.1;
+      this.sparkles.push({
+        x: x + (Math.random() - 0.5) * spread,
+        y: y + (Math.random() - 0.5) * spread * 0.6,
+        z: z + (Math.random() - 0.5) * spread,
+        vx: Math.cos(angle) * speed * 0.45,
+        vy: 0.6 + Math.random() * 1.5,
+        vz: Math.sin(angle) * speed * 0.45,
+        life: 0.45 + Math.random() * 0.5,
+      });
+    }
+  }
+
+  updateSparkles(dt) {
+    if (this.sparkles.length > 0) {
+      const alive = [];
+      for (const spark of this.sparkles) {
+        spark.life -= dt;
+        if (spark.life <= 0) continue;
+        spark.vy -= 2.4 * dt;
+        spark.x += spark.vx * dt;
+        spark.y += spark.vy * dt;
+        spark.z += spark.vz * dt;
+        alive.push(spark);
+      }
+      this.sparkles = alive;
+    }
+
+    const positions = this.sparkPositions;
+    let count = 0;
+    for (const spark of this.sparkles) {
+      positions[count * 3] = spark.x;
+      positions[count * 3 + 1] = spark.y;
+      positions[count * 3 + 2] = spark.z;
+      count += 1;
+    }
+    this.sparkGeometry.setDrawRange(0, count);
+    if (count > 0) this.sparkGeometry.attributes.position.needsUpdate = true;
+    this.sparkPoints.visible = count > 0;
   }
 
   refreshDirtyChunks() {
@@ -543,6 +814,13 @@ export class GameRenderer {
       if (cloud.position.x > 210) cloud.position.x = -210;
     }
     this.stars.rotation.y = elapsed * 0.004;
+
+    this.updateSparkles(dt);
+    for (const mesh of this.plantMeshes.values()) {
+      const sway = mesh.userData.sway ?? 0;
+      mesh.rotation.z = Math.sin(elapsed * 1.3 + sway) * 0.05;
+      mesh.rotation.x = Math.cos(elapsed * 0.9 + sway) * 0.03;
+    }
   }
 
   resize() {

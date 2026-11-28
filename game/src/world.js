@@ -24,7 +24,10 @@ export class World {
     ];
     this.tree = null;
     this.spawn = { x: 2.5, y: 24, z: 2.5 };
+    this.baselineMass = 0;
     this.generateIsland();
+    // The island's starting mass is the 100% mark the HUD measures against.
+    this.baselineMass = this.mass;
   }
 
   // The rim radius as a function of the angle: three harmonics plus noise, so the edge
@@ -110,17 +113,12 @@ export class World {
   }
 
   freeColumns(seeds, minT, maxT, count) {
-    const rng = this.rng;
     const candidates = seeds.filter((column) => {
       if (column.t < minT || column.t > maxT) return false;
       const fromCentre = Math.hypot(column.x, column.z);
       return fromCentre > 4 && !this.getBlock(column.x, column.top + 1, column.z);
     });
-    for (let i = candidates.length - 1; i > 0; i--) {
-      const j = Math.floor(rng.next() * (i + 1));
-      [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
-    }
-    return candidates.slice(0, count);
+    return this.rng.shuffle(candidates).slice(0, count);
   }
 
   scatterSunflowers(seeds) {
@@ -136,12 +134,7 @@ export class World {
   }
 
   hideDewCrystals(seeds) {
-    const deep = seeds.filter((column) => column.t < 0.55 && column.depth >= 6);
-    const rng = this.rng;
-    for (let i = deep.length - 1; i > 0; i--) {
-      const j = Math.floor(rng.next() * (i + 1));
-      [deep[i], deep[j]] = [deep[j], deep[i]];
-    }
+    const deep = this.rng.shuffle(seeds.filter((column) => column.t < 0.55 && column.depth >= 6));
     let placed = 0;
     for (const column of deep) {
       if (placed >= CONFIG.world.features.dewCrystals) break;
@@ -155,11 +148,7 @@ export class World {
 
   dropCloudPatches(seeds) {
     const rng = this.rng;
-    const rim = seeds.filter((column) => column.t > 0.84);
-    for (let i = rim.length - 1; i > 0; i--) {
-      const j = Math.floor(rng.next() * (i + 1));
-      [rim[i], rim[j]] = [rim[j], rim[i]];
-    }
+    const rim = rng.shuffle(seeds.filter((column) => column.t > 0.84));
     let patches = 0;
     for (const column of rim) {
       if (patches >= CONFIG.world.features.cloudPatches) break;
@@ -180,9 +169,14 @@ export class World {
 
   placeSpawn() {
     const [sx, sz] = CONFIG.player.spawnXZ;
-    const ground = this.groundHeightAt(sx, sz);
-    const fallback = this.heightMap.get(columnKey(0, 0)) ?? CONFIG.world.baseY;
-    this.spawn = { x: sx + 0.5, y: (ground ?? fallback + 1) + 0.02, z: sz + 0.5 };
+    const ground = this.groundHeightAt(sx, sz) ?? this.groundHeightAt(0, 0) ?? CONFIG.world.baseY + 1;
+    this.spawn = { x: sx + 0.5, y: ground + 0.02, z: sz + 0.5 };
+  }
+
+  // Share of the island's starting mass still standing, as a percentage.
+  massPercent() {
+    if (!this.baselineMass) return 100;
+    return (this.mass / this.baselineMass) * 100;
   }
 
   getBlock(x, y, z) {
@@ -197,25 +191,50 @@ export class World {
     return isSolidKind(this.getBlock(x, y, z));
   }
 
-  // Scans down a column for the first solid block; returns the y the player stands on.
+  // The y the player stands on top of in this column: the highest solid block plus one.
   groundHeightAt(x, z) {
     const bx = Math.floor(x);
     const bz = Math.floor(z);
+    const cached = this.heightMap.get(columnKey(bx, bz));
+    if (cached !== undefined) return cached + 1;
     for (let y = CONFIG.world.maxY; y >= CONFIG.world.minY; y--) {
       if (this.isSolid(bx, y, bz)) return y + 1;
     }
     return null;
   }
 
-  refreshHeight(x, z) {
-    const top = this.groundHeightAt(x, z);
-    if (top === null) this.heightMap.delete(columnKey(x, z));
-    else this.heightMap.set(columnKey(x, z), top - 1);
+  // The column cache is maintained incrementally: a placement can only raise the top, and
+  // a removal only matters when it took the top itself. No full-column scan per edit.
+  updateColumnTop(x, z, y, solidNow) {
+    const key = columnKey(x, z);
+    const top = this.heightMap.get(key);
+    if (solidNow) {
+      if (top === undefined || y > top) this.heightMap.set(key, y);
+      return;
+    }
+    if (top !== y) return;
+    let next = y - 1;
+    while (next >= CONFIG.world.minY && !this.isSolid(x, next, z)) next--;
+    if (next < CONFIG.world.minY) this.heightMap.delete(key);
+    else this.heightMap.set(key, next);
   }
 
   markChunk(x, z) {
     const size = CONFIG.world.chunkSize;
     this.dirtyChunks.add(`${Math.floor(x / size)},${Math.floor(z / size)}`);
+  }
+
+  // A block on a chunk border hides or reveals a face in the neighbouring chunk's mesh.
+  markNeighbourChunks(x, z) {
+    const size = CONFIG.world.chunkSize;
+    const cx = Math.floor(x / size);
+    const cz = Math.floor(z / size);
+    const lx = ((x % size) + size) % size;
+    const lz = ((z % size) + size) % size;
+    if (lx === 0) this.dirtyChunks.add(`${cx - 1},${cz}`);
+    if (lx === size - 1) this.dirtyChunks.add(`${cx + 1},${cz}`);
+    if (lz === 0) this.dirtyChunks.add(`${cx},${cz - 1}`);
+    if (lz === size - 1) this.dirtyChunks.add(`${cx},${cz + 1}`);
   }
 
   setBlock(x, y, z, kind) {
@@ -225,18 +244,21 @@ export class World {
     if (previous === kind) return false;
     this.blocks.set(key, kind);
     if (!previous) this.mass += 1;
-    this.refreshHeight(x, z);
+    this.updateColumnTop(x, z, y, isSolidKind(kind));
     this.markChunk(x, z);
+    this.markNeighbourChunks(x, z);
     return true;
   }
 
   removeBlock(x, y, z) {
     const key = keyOf(x, y, z);
-    if (!this.blocks.has(key)) return false;
+    const previous = this.blocks.get(key);
+    if (!previous) return false;
     this.blocks.delete(key);
     this.mass -= 1;
-    this.refreshHeight(x, z);
+    this.updateColumnTop(x, z, y, false);
     this.markChunk(x, z);
+    this.markNeighbourChunks(x, z);
     return true;
   }
 
@@ -270,8 +292,10 @@ export class World {
     let maxY = stepY === 0 ? Infinity : (stepY > 0 ? y + 1 - origin.y : origin.y - y) * deltaY;
     let maxZ = stepZ === 0 ? Infinity : (stepZ > 0 ? z + 1 - origin.z : origin.z - z) * deltaZ;
 
+    // Any block occupies its cell for aiming purposes — decor such as flowers and fruit
+    // bushes is walk-through but still has to be mineable with the crosshair.
     let normal = { x: 0, y: 0, z: 0 };
-    if (this.isSolid(x, y, z)) return { x, y, z, normal, distance: 0 };
+    if (this.hasBlock(x, y, z)) return { x, y, z, normal, distance: 0 };
 
     for (let i = 0; i < 256; i++) {
       let distance;
@@ -292,7 +316,7 @@ export class World {
         normal = { x: 0, y: 0, z: -stepZ };
       }
       if (distance > maxDistance) break;
-      if (this.isSolid(x, y, z)) return { x, y, z, normal, distance };
+      if (this.hasBlock(x, y, z)) return { x, y, z, normal, distance };
     }
     return null;
   }

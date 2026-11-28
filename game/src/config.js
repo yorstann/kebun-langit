@@ -1,4 +1,6 @@
 // All tuning numbers for Kebun Langit live here so the feel of the game is one file.
+// The design's numbers are repeated verbatim where they are fixed by the rules; the rest
+// are feel knobs kept beside them.
 export const CONFIG = {
   world: {
     // 48 blocks at the widest (2 × the rim radius including the wobble).
@@ -42,22 +44,61 @@ export const CONFIG = {
     accel: 14,
     gravity: 28,
     jumpSpeed: 8.4,
+    jumpBuffer: 0.14, // press slightly before landing and the jump still fires
+    coyoteTime: 0.1, // step off an edge and still get one jump
     sensitivity: 0.0022,
     fov: 75,
     spawnXZ: [3, 3],
     killY: -30,
   },
 
+  // The island's Life meter. Mining drains it, planting restores it.
+  life: {
+    start: 80,
+    max: 100,
+    mineCost: 2, // per block
+    crystalCost: 5, // Dew Crystal costs more
+    plantGain: 5,
+    fruitGain: 8,
+  },
+
+  mining: {
+    reach: 5, // blocks
+    crackStages: 4,
+    retargetGrace: 0.05, // seconds of progress kept when the aim slips a block
+  },
+
+  // A planted seed ticks every 2 s and matures at 30 s.
+  growth: {
+    tick: 2,
+    stageAt: [0, 10, 20, 30], // sapling, sprout, plant, mature
+    forms: [
+      { key: 'flowers', weight: 0.5, minBlocks: 1, maxBlocks: 3 },
+      { key: 'tree', weight: 0.3, minBlocks: 6, maxBlocks: 10 },
+      { key: 'bush', weight: 0.2, minBlocks: 1, maxBlocks: 1 },
+    ],
+    fruitRegrow: 30, // a harvested Dew Fruit bush returns after 30 s
+  },
+
+  island: {
+    goalPercent: 120,
+  },
+
+  inventory: {
+    startSeeds: 0,
+  },
+
   title: {
-    orbitRadius: 47,
-    orbitHeight: 26,
+    orbitRadius: 39,
+    orbitHeight: 21,
     orbitSpeed: 0.035,
-    lookAtY: 12,
+    lookAtY: 12.5,
   },
 
   render: {
     shadowMapSize: 2048,
     shadowExtent: 42,
     maxPixelRatio: 2,
+    sparkleCount: 320,
   },
 };

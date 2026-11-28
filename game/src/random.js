@@ -46,6 +46,29 @@ export class RNG {
   sign() {
     return this.next() < 0.5 ? -1 : 1;
   }
+
+  // Fisher–Yates in place; returns the same array so callers can chain.
+  shuffle(list) {
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(this.next() * (i + 1));
+      const swap = list[i];
+      list[i] = list[j];
+      list[j] = swap;
+    }
+    return list;
+  }
+
+  // Picks an entry from `[{ weight }]` — used for what a planted seed becomes.
+  weighted(entries) {
+    let total = 0;
+    for (const entry of entries) total += entry.weight;
+    let roll = this.next() * total;
+    for (const entry of entries) {
+      roll -= entry.weight;
+      if (roll <= 0) return entry;
+    }
+    return entries[entries.length - 1];
+  }
 }
 
 function hash2(x, y, seed) {
@@ -74,6 +97,11 @@ export function makeNoise2D(seed) {
   };
 }
 
+// A proper three-input integer hash: the block palette jitter wants one value per cell,
+// not a projection of the cell onto a 2D lattice that can alias.
 export function hash3(x, y, z) {
-  return hash2(x * 31 + z, y * 17 - z, 0x9e3779b9);
+  let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 0x27d4eb2d);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h = Math.imul(h ^ (h >>> 15), 2246822519);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }

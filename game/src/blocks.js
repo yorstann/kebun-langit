@@ -1,5 +1,7 @@
 // The ten block kinds of Kebun Langit, with the flat-shaded palette from the design.
-// Mining yields are declared here so the economy lives beside the blocks it pays out.
+// Mining yields are declared here so the economy lives beside the blocks it pays out:
+// every kind drops itself plus seeds, decor drops only seeds/fruit, and Dew Crystal
+// pays Life back on top of its seed haul.
 
 export const BlockKind = {
   SKY_GRASS: 1,
@@ -14,99 +16,53 @@ export const BlockKind = {
   SKY_ROOT: 10,
 };
 
+const define = (id, name, color, overrides = {}) => ({
+  id,
+  name,
+  color,
+  seedYield: 1,
+  hardness: 0.6,
+  solid: true,
+  plantable: false,
+  dropsBlock: true,
+  lifeOnMine: 0,
+  ...overrides,
+});
+
 export const BLOCKS = {
-  [BlockKind.SKY_GRASS]: {
-    id: BlockKind.SKY_GRASS,
-    name: 'Sky Grass',
-    color: 0x6abe30,
-    seedYield: 1,
-    hardness: 0.6,
-    solid: true,
-    plantable: true,
-  },
-  [BlockKind.SOIL]: {
-    id: BlockKind.SOIL,
-    name: 'Soil',
-    color: 0x7a5230,
-    seedYield: 1,
-    hardness: 0.6,
-    solid: true,
-    plantable: true,
-  },
-  [BlockKind.CLOUD_STONE]: {
-    id: BlockKind.CLOUD_STONE,
-    name: 'Cloud Stone',
-    color: 0x9db4cc,
-    seedYield: 1,
-    hardness: 0.9,
-    solid: true,
-    plantable: false,
-  },
-  [BlockKind.SKY_WOOD]: {
-    id: BlockKind.SKY_WOOD,
-    name: 'Sky Wood',
-    color: 0xa9743f,
+  [BlockKind.SKY_GRASS]: define(BlockKind.SKY_GRASS, 'Sky Grass', 0x6abe30, { plantable: true }),
+  [BlockKind.SOIL]: define(BlockKind.SOIL, 'Soil', 0x7a5230, { plantable: true }),
+  [BlockKind.CLOUD_STONE]: define(BlockKind.CLOUD_STONE, 'Cloud Stone', 0x9db4cc, { hardness: 0.9 }),
+  [BlockKind.SKY_WOOD]: define(BlockKind.SKY_WOOD, 'Sky Wood', 0xa9743f, {
     seedYield: 2,
     hardness: 0.7,
-    solid: true,
-    plantable: false,
-  },
-  [BlockKind.LEAVES]: {
-    id: BlockKind.LEAVES,
-    name: 'Leaves',
-    color: 0x4c9a2a,
+  }),
+  [BlockKind.LEAVES]: define(BlockKind.LEAVES, 'Leaves', 0x4c9a2a, {
     seedYield: 2,
     hardness: 0.4,
-    solid: true,
-    plantable: false,
-  },
-  [BlockKind.SUNFLOWER]: {
-    id: BlockKind.SUNFLOWER,
-    name: 'Sunflower',
-    color: 0xf7c744,
+  }),
+  [BlockKind.SUNFLOWER]: define(BlockKind.SUNFLOWER, 'Sunflower', 0xf7c744, {
     seedYield: 3,
     hardness: 0.35,
     solid: false,
-    plantable: false,
-  },
-  [BlockKind.DEW_FRUIT]: {
-    id: BlockKind.DEW_FRUIT,
-    name: 'Dew Fruit',
-    color: 0x7fe7ff,
+    dropsBlock: false,
+  }),
+  [BlockKind.DEW_FRUIT]: define(BlockKind.DEW_FRUIT, 'Dew Fruit', 0x7fe7ff, {
     seedYield: 0,
     hardness: 0.5,
     solid: false,
-    plantable: false,
-    lifeOnHarvest: 8,
-  },
-  [BlockKind.DEW_CRYSTAL]: {
-    id: BlockKind.DEW_CRYSTAL,
-    name: 'Dew Crystal',
-    color: 0x7fe7ff,
+    dropsBlock: false,
+    fruitYield: 1,
+    lifeOnMine: 8,
+    regrows: true,
+  }),
+  [BlockKind.DEW_CRYSTAL]: define(BlockKind.DEW_CRYSTAL, 'Dew Crystal', 0x7fe7ff, {
     seedYield: 5,
     hardness: 1.5,
-    solid: true,
-    plantable: false,
     lifeOnMine: 10,
-  },
-  [BlockKind.CLOUD]: {
-    id: BlockKind.CLOUD,
-    name: 'Cloud',
-    color: 0xf2fbff,
-    seedYield: 1,
-    hardness: 0.35,
-    solid: true,
-    plantable: false,
-  },
-  [BlockKind.SKY_ROOT]: {
-    id: BlockKind.SKY_ROOT,
-    name: 'Sky Root',
-    color: 0x5b3b26,
-    seedYield: 1,
-    hardness: 0.7,
-    solid: true,
-    plantable: false,
-  },
+  }),
+  [BlockKind.CLOUD]: define(BlockKind.CLOUD, 'Cloud', 0xf2fbff, { hardness: 0.35 }),
+  [BlockKind.SKY_ROOT]: define(BlockKind.SKY_ROOT, 'Sky Root', 0x5b3b26, { hardness: 0.7 }),
 };
 
 // Kinds drawn as decor rather than a solid cube: the sunflower, the fruit bush
@@ -116,6 +72,31 @@ export const DECOR_KINDS = new Set([
   BlockKind.DEW_FRUIT,
   BlockKind.DEW_CRYSTAL,
 ]);
+
+// The order Q cycles the placeable blocks in: terrain first, then the tree materials.
+export const PLACEABLE_ORDER = [
+  BlockKind.SKY_GRASS,
+  BlockKind.SOIL,
+  BlockKind.CLOUD_STONE,
+  BlockKind.CLOUD,
+  BlockKind.SKY_WOOD,
+  BlockKind.LEAVES,
+  BlockKind.SKY_ROOT,
+];
+
+// What one mining action of this kind pays out. The Life cost is separate because it is
+// spent whether or not the block is worth much.
+export function mineResult(kind) {
+  const info = BLOCKS[kind];
+  if (!info) return null;
+  return {
+    block: info.dropsBlock ? kind : 0,
+    seeds: info.seedYield,
+    fruit: info.fruitYield ?? 0,
+    life: info.lifeOnMine,
+    regrows: Boolean(info.regrows),
+  };
+}
 
 export function blockInfo(kind) {
   return BLOCKS[kind] ?? null;

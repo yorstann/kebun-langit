@@ -21,7 +21,13 @@ export class Player {
     this.keys = new Set();
     this.onFall = null;
 
-    this.forward = new THREE.Vector3();
+    // Input forgiveness: a jump pressed just before landing (or just after stepping off)
+    // still fires, which is what makes the controls feel immediate.
+    this.jumpBuffer = 0;
+    this.coyote = 0;
+    this.jumpHeld = false;
+
+    this.eye = new THREE.Vector3();
     this.spawn();
     this.bindInput();
   }
@@ -33,18 +39,25 @@ export class Player {
     this.yaw = Math.PI / 4;
     this.pitch = -0.06;
     this.onGround = false;
+    this.jumpBuffer = 0;
+    this.coyote = 0;
+    this.jumpHeld = false;
     this.applyCamera();
   }
 
   setEnabled(enabled) {
     this.enabled = enabled;
-    if (!enabled) this.keys.clear();
+    if (!enabled) {
+      this.keys.clear();
+      this.jumpHeld = false;
+    }
   }
 
   bindInput() {
     window.addEventListener('keydown', (event) => {
       if (!this.enabled) return;
       if (event.code === 'Space') event.preventDefault();
+      if (event.repeat) return;
       this.keys.add(event.code);
     });
     window.addEventListener('keyup', (event) => {
@@ -87,8 +100,16 @@ export class Player {
     this.velocity.x += (wishX * speed - this.velocity.x) * blend;
     this.velocity.z += (wishZ * speed - this.velocity.z) * blend;
 
-    if (keys.has('Space') && this.onGround) {
+    const wantsJump = keys.has('Space');
+    if (wantsJump && !this.jumpHeld) this.jumpBuffer = PLAYER.jumpBuffer;
+    this.jumpHeld = wantsJump;
+    this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
+    this.coyote = this.onGround ? PLAYER.coyoteTime : Math.max(0, this.coyote - dt);
+
+    if (this.jumpBuffer > 0 && this.coyote > 0) {
       this.velocity.y = PLAYER.jumpSpeed;
+      this.jumpBuffer = 0;
+      this.coyote = 0;
       this.onGround = false;
     }
     this.velocity.y -= PLAYER.gravity * dt;
@@ -103,10 +124,20 @@ export class Player {
       this.moveAxis('y', dy / steps);
     }
 
-    this.onGround =
+    // Standing check: the block under the feet is solid and we are not rising through it.
+    const standing =
       this.velocity.y <= 0.001 &&
-      this.world.isSolid(Math.floor(this.position.x), Math.floor(this.position.y - 0.04), Math.floor(this.position.z));
-    if (this.onGround && this.velocity.y < 0) this.velocity.y = 0;
+      this.world.isSolid(
+        Math.floor(this.position.x),
+        Math.floor(this.position.y - 0.04),
+        Math.floor(this.position.z),
+      );
+    if (standing) {
+      this.onGround = true;
+      if (this.velocity.y < 0) this.velocity.y = 0;
+    } else if (this.velocity.y !== 0) {
+      this.onGround = false;
+    }
 
     if (this.position.y < PLAYER.killY && this.onFall) this.onFall();
 
@@ -154,7 +185,8 @@ export class Player {
 
   applyCamera() {
     this.camera.rotation.order = 'YXZ';
-    this.camera.position.set(this.position.x, this.position.y + PLAYER.eyeHeight, this.position.z);
+    this.eye.set(this.position.x, this.position.y + PLAYER.eyeHeight, this.position.z);
+    this.camera.position.copy(this.eye);
     this.camera.rotation.set(this.pitch, this.yaw, 0);
   }
 
