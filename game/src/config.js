@@ -14,7 +14,9 @@ export const CONFIG = {
     soilMin: 2,
     soilMax: 3,
     chunkSize: 16,
-    extent: 27,
+    // The generation box is grown from the rim harmonics (see World.extent), so the wobble
+    // can never be cut off into a straight edge; this is only the padding past the widest rim.
+    edgeMargin: 2,
     minY: -8,
     maxY: 48,
     features: {
@@ -27,7 +29,9 @@ export const CONFIG = {
 
   sky: {
     dayLength: 180, // seconds for a full day cycle
-    startTime: 0.018, // golden hour
+    // Sun angle at boot, in radians. sin(0.16) ≈ 0.16 puts the sun low in the sky, so every
+    // run opens at golden hour and the day cycle carries on from there.
+    startAngle: 0.16,
     sunDistance: 140,
     starCount: 900,
     cloudCount: 18,
@@ -60,12 +64,13 @@ export const CONFIG = {
     crystalCost: 5, // Dew Crystal costs more
     plantGain: 5,
     fruitGain: 8,
+    warningAt: 30, // below this the HUD warns and the island is in trouble
+    lowAt: 55, // amber bar from here down
   },
 
   mining: {
     reach: 5, // blocks
     crackStages: 4,
-    retargetGrace: 0.05, // seconds of progress kept when the aim slips a block
   },
 
   // A planted seed ticks every 2 s and matures at 30 s.

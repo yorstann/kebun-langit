@@ -163,6 +163,14 @@ export class Mining {
     const hit = this.refreshAim();
     if (!hit || (hit.normal.x === 0 && hit.normal.y === 0 && hit.normal.z === 0)) return;
 
+    // Only a solid face can hold a new block: aiming at a flower or fruit bush would else
+    // drop a cube in mid-air beside it.
+    if (!session.world.isSolid(hit.x, hit.y, hit.z)) {
+      session.sfx.deny();
+      session.toast('Arahkan ke blok padat untuk menaruh');
+      return;
+    }
+
     const x = hit.x + hit.normal.x;
     const y = hit.y + hit.normal.y;
     const z = hit.z + hit.normal.z;
@@ -200,6 +208,10 @@ export class Mining {
     }
     const y = hit.y + 1;
     if (session.world.getBlock(hit.x, y, hit.z) !== 0) return;
+    if (session.planting.plantAt(hit.x, y, hit.z)) {
+      session.toast('Sudah ada benih di sini');
+      return;
+    }
     if (session.inventory.seeds <= 0) {
       session.sfx.deny();
       session.toast('Benih habis — tambang blok untuk benih');

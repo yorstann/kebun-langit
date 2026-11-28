@@ -58,6 +58,7 @@
       #title {
         background: radial-gradient(ellipse at 50% 45%, rgba(8, 18, 30, 0.05) 0%, rgba(6, 14, 26, 0.62) 100%);
         text-align: center;
+        cursor: pointer;
       }
 
       .title-inner {
@@ -391,7 +392,9 @@
         color: #f2f7dc;
         opacity: 0;
         transition: opacity 220ms ease;
-        white-space: nowrap;
+        max-width: min(90vw, 32rem);
+        text-align: center;
+        line-height: 1.4;
       }
 
       #toast.show {
@@ -442,8 +445,9 @@
 
       <div id="hint">
         <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move &nbsp; <kbd>Mouse</kbd> look &nbsp;
-        <kbd>LMB</kbd> mine &nbsp; <kbd>RMB</kbd> place / plant &nbsp; <kbd>Q</kbd> block type &nbsp;
-        <kbd>1</kbd><kbd>2</kbd> block / seed &nbsp; <kbd>Esc</kbd> pause
+        <kbd>LMB</kbd> hold to mine &nbsp; <kbd>RMB</kbd> place / plant &nbsp; <kbd>Q</kbd> block type &nbsp;
+        <kbd>1</kbd> block &nbsp; <kbd>2</kbd> seed &nbsp; <kbd>3</kbd> eat fruit &nbsp;
+        <kbd>Wheel</kbd> cycle &nbsp; <kbd>M</kbd> mute &nbsp; <kbd>Esc</kbd> pause
       </div>
     </div>
 
@@ -460,7 +464,8 @@
           <span><kbd>LMB</kbd> Mine a block</span>
           <span><kbd>RMB</kbd> Place / plant</span>
           <span><kbd>Q</kbd> Cycle block type</span>
-          <span><kbd>1</kbd> Block · <kbd>2</kbd> Seed</span>
+          <span><kbd>1</kbd> Block · <kbd>2</kbd> Seed · <kbd>3</kbd> Eat fruit</span>
+          <span><kbd>Wheel</kbd> Cycle hotbar · <kbd>M</kbd> Mute</span>
           <span><kbd>Esc</kbd> Release pointer</span>
         </div>
         <p class="best">Best score <span id="best">—</span></p>

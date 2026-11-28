@@ -56,10 +56,13 @@ export const BLOCKS = {
     lifeOnMine: 8,
     regrows: true,
   }),
+  // The design's table pays out seeds + Life for a crystal, not a placeable block: leaving
+  // dropsBlock on would fill the inventory with a kind the player can never select.
   [BlockKind.DEW_CRYSTAL]: define(BlockKind.DEW_CRYSTAL, 'Dew Crystal', 0x7fe7ff, {
     seedYield: 5,
     hardness: 1.5,
     lifeOnMine: 10,
+    dropsBlock: false,
   }),
   [BlockKind.CLOUD]: define(BlockKind.CLOUD, 'Cloud', 0xf2fbff, { hardness: 0.35 }),
   [BlockKind.SKY_ROOT]: define(BlockKind.SKY_ROOT, 'Sky Root', 0x5b3b26, { hardness: 0.7 }),
@@ -74,6 +77,7 @@ export const DECOR_KINDS = new Set([
 ]);
 
 // The order Q cycles the placeable blocks in: terrain first, then the tree materials.
+// Dew Crystal is absent on purpose — it drops seeds and Life, never a block to build with.
 export const PLACEABLE_ORDER = [
   BlockKind.SKY_GRASS,
   BlockKind.SOIL,

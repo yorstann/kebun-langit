@@ -140,12 +140,18 @@ const inventory = {
 
 const life = {
   value: CONFIG.life.start,
+  warned: false,
   add(amount) {
     this.value = Math.min(CONFIG.life.max, this.value + amount);
+    if (this.value >= CONFIG.life.warningAt) this.warned = false;
   },
   spend(amount) {
     this.value = Math.max(0, this.value - amount);
-    if (this.value < 30) toast('Pulau merana! Tanam benih!');
+    // Warn once when crossing down, not on every block mined below the line.
+    if (this.value < CONFIG.life.warningAt && !this.warned) {
+      this.warned = true;
+      toast('Pulau merana! Tanam benih!');
+    }
   },
 };
 
@@ -203,14 +209,17 @@ function updateHud() {
   const lifeValue = Math.round(life.value);
   write('life', hudRefs.lifeValue, String(lifeValue));
   write('lifeWidth', hudRefs.lifeFill, `${(life.value / CONFIG.life.max) * 100}%`, 'width');
-  const lifeClass = life.value < 30 ? 'critical' : life.value < 55 ? 'low' : '';
+  const lifeClass =
+    life.value < CONFIG.life.warningAt ? 'critical' : life.value < CONFIG.life.lowAt ? 'low' : '';
   if (hudCache.get('lifeClass') !== lifeClass) {
     hudCache.set('lifeClass', lifeClass);
     hudRefs.lifeFill.className = lifeClass;
   }
 
+  // One decimal: a single planted flower is only ~0.03% of the island, and at whole
+  // percentages the bar would sit frozen at 100% for the first few dozen plantings.
   const mass = world.massPercent();
-  write('mass', hudRefs.massValue, `${mass.toFixed(0)}%`);
+  write('mass', hudRefs.massValue, `${mass.toFixed(1)}%`);
   write(
     'massWidth',
     hudRefs.massFill,
@@ -333,6 +342,8 @@ function beginFromTitle() {
 }
 
 playButton.addEventListener('click', beginFromTitle);
+// The title says "click to play", so anywhere on it should start the run.
+titleScreen.addEventListener('click', beginFromTitle);
 resumeButton.addEventListener('click', resumePlaying);
 
 canvas.addEventListener('click', () => {

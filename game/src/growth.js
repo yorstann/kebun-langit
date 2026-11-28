@@ -44,9 +44,13 @@ export function stageName(stage) {
 
 // ---------- the mature structures ----------
 
+// `blocked` is supplied by planting.js: a growing structure must never fill the cell the
+// player's body occupies or a cell where another sapling is already growing.
+const free = (world, blocked, x, y, z) => world.getBlock(x, y, z) === 0 && !blocked(x, y, z);
+
 // Places flowers in the planting cell and on any free neighbouring grass/soil, for a
 // total of 1–3 new blocks.
-function growFlowers(world, plant, rng, budget) {
+function growFlowers(world, plant, rng, budget, blocked) {
   const spots = [{ x: plant.x, y: plant.y, z: plant.z }];
   const offsets = rng.shuffle([
     [1, 0],
@@ -60,27 +64,27 @@ function growFlowers(world, plant, rng, budget) {
     const x = plant.x + dx;
     const z = plant.z + dz;
     if (!isPlantableKind(world.getBlock(x, plant.y - 1, z))) continue;
-    if (world.getBlock(x, plant.y, z) !== 0) continue;
+    if (!free(world, blocked, x, plant.y, z)) continue;
     spots.push({ x, y: plant.y, z });
   }
 
   let added = 0;
   for (const spot of spots) {
     if (added >= budget) break;
-    if (world.getBlock(spot.x, spot.y, spot.z) !== 0) continue;
+    if (!free(world, blocked, spot.x, spot.y, spot.z)) continue;
     if (world.setBlock(spot.x, spot.y, spot.z, BlockKind.SUNFLOWER)) added += 1;
   }
   return added;
 }
 
 // A trunk plus a crown, every cell checked first so a tree never overwrites terrain.
-function growSmallTree(world, plant, rng, budget) {
+function growSmallTree(world, plant, rng, budget, blocked) {
   const stage = TREE_STAGES[rng.int(0, TREE_STAGES.length - 1)];
   let added = 0;
 
   let trunk = 0;
   for (let i = 0; i < stage.trunk && added < budget; i++) {
-    if (world.getBlock(plant.x, plant.y + i, plant.z) !== 0) break;
+    if (!free(world, blocked, plant.x, plant.y + i, plant.z)) break;
     if (world.setBlock(plant.x, plant.y + i, plant.z, BlockKind.SKY_WOOD)) {
       added += 1;
       trunk += 1;
@@ -102,23 +106,24 @@ function growSmallTree(world, plant, rng, budget) {
   ]);
   for (const [dx, dz] of crown) {
     if (added >= budget) break;
-    if (world.getBlock(plant.x + dx, crownY, plant.z + dz) !== 0) continue;
+    if (!free(world, blocked, plant.x + dx, crownY, plant.z + dz)) continue;
     if (world.setBlock(plant.x + dx, crownY, plant.z + dz, BlockKind.LEAVES)) added += 1;
   }
   return added;
 }
 
-function growDewBush(world, plant) {
-  if (world.getBlock(plant.x, plant.y, plant.z) !== 0) return 0;
+function growDewBush(world, plant, blocked) {
+  if (!free(world, blocked, plant.x, plant.y, plant.z)) return 0;
   return world.setBlock(plant.x, plant.y, plant.z, BlockKind.DEW_FRUIT) ? 1 : 0;
 }
 
 // Turns a matured planting into real blocks. Returns how many blocks joined the island.
-export function maturePlant(world, plant, rng) {
+// `blocked` keeps growth out of the player and out of other plantings.
+export function maturePlant(world, plant, rng, blocked = () => false) {
   const form = SEED_FORMS.find((entry) => entry.key === plant.form) ?? SEED_FORMS[0];
   const budget = rng.int(form.minBlocks, form.maxBlocks);
 
-  if (plant.form === 'tree') return growSmallTree(world, plant, rng, budget);
-  if (plant.form === 'bush') return growDewBush(world, plant);
-  return growFlowers(world, plant, rng, budget);
+  if (plant.form === 'tree') return growSmallTree(world, plant, rng, budget, blocked);
+  if (plant.form === 'bush') return growDewBush(world, plant, blocked);
+  return growFlowers(world, plant, rng, budget, blocked);
 }

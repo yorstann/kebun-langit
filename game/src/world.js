@@ -22,6 +22,11 @@ export class World {
       this.rng.float(0, Math.PI * 2),
       this.rng.float(0, Math.PI * 2),
     ];
+    // The scan box must contain the widest possible rim, or the harmonics get sliced off
+    // into a straight edge exactly where the island should look most grown.
+    const [w1, w2, w3] = CONFIG.world.rimWobble;
+    const organicAmp = 1.3;
+    this.extent = Math.ceil(CONFIG.world.rimRadius + w1 + w2 + w3 + organicAmp) + CONFIG.world.edgeMargin;
     this.tree = null;
     this.spawn = { x: 2.5, y: 24, z: 2.5 };
     this.baselineMass = 0;
@@ -47,8 +52,8 @@ export class World {
     const cfg = CONFIG.world;
     const surfaceSeeds = [];
 
-    for (let z = -cfg.extent; z <= cfg.extent; z++) {
-      for (let x = -cfg.extent; x <= cfg.extent; x++) {
+    for (let z = -this.extent; z <= this.extent; z++) {
+      for (let x = -this.extent; x <= this.extent; x++) {
         const distance = Math.hypot(x, z);
         const theta = Math.atan2(z, x);
         const rim = this.rimRadiusAt(theta);
@@ -297,7 +302,10 @@ export class World {
     let normal = { x: 0, y: 0, z: 0 };
     if (this.hasBlock(x, y, z)) return { x, y, z, normal, distance: 0 };
 
-    for (let i = 0; i < 256; i++) {
+    // A ray of length d can cross at most ~2d cells on the three axes together; this bound
+    // stops the loop as soon as the ray has left the reach instead of walking a fixed budget.
+    const maxSteps = Math.ceil(maxDistance * 2) + 3;
+    for (let i = 0; i < maxSteps; i++) {
       let distance;
       if (maxX < maxY && maxX < maxZ) {
         x += stepX;

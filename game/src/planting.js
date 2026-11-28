@@ -8,6 +8,8 @@ import { RNG } from './random.js';
 import { BlockKind } from './blocks.js';
 import { chooseForm, stageForAge, stageName, maturePlant, MATURE_STAGE } from './growth.js';
 
+const FORM_NAMES = { flowers: 'bunga', tree: 'pohon', bush: 'semak buah' };
+
 export class Planting {
   constructor(session) {
     this.session = session;
@@ -20,8 +22,11 @@ export class Planting {
   }
 
   // Plants a sapling in the cell above a grass/soil block. Returns the plant or null.
+  // A sapling is not a block, so without this guard a second seed could be planted into
+  // the very same cell and two plants would grow out of one spot.
   plantSeed(x, y, z) {
     if (this.world.getBlock(x, y, z) !== 0) return null;
+    if (this.plantAt(x, y, z)) return null;
     const plant = {
       id: this.nextId++,
       x,
@@ -61,10 +66,12 @@ export class Planting {
         this.session.sparkle(plant.x + 0.5, plant.y + 0.4, plant.z + 0.5, 14);
         this.session.sfx.growth();
         if (stage >= MATURE_STAGE) {
-          const grown = maturePlant(this.world, plant, this.rng);
+          const blocked = (x, y, z) => this.isBlocked(x, y, z, plant.id);
+          const grown = maturePlant(this.world, plant, this.rng, blocked);
           this.session.view.removePlant(plant);
           this.session.addGrown(grown);
           this.session.sparkle(plant.x + 0.5, plant.y + 0.9, plant.z + 0.5, 18);
+          if (grown > 0) this.session.toast(`Mekar: ${FORM_NAMES[plant.form] ?? 'tanaman'} (+${grown})`);
           continue;
         }
         this.session.view.updatePlant(plant);
@@ -73,6 +80,26 @@ export class Planting {
       survivors.push(plant);
     }
     this.plants = survivors;
+  }
+
+  // True for a cell a growing structure must leave alone: the player's body, or another
+  // planting's cell (the one currently maturing is ignored so it can fill its own spot).
+  isBlocked(x, y, z, ignoreId) {
+    for (const other of this.plants) {
+      if (other.id !== ignoreId && other.x === x && other.y === y && other.z === z) return true;
+    }
+    const player = this.session.player;
+    if (!player) return false;
+    const radius = CONFIG.player.radius;
+    const p = player.position;
+    return (
+      p.x + radius > x &&
+      p.x - radius < x + 1 &&
+      p.y + CONFIG.player.height > y &&
+      p.y < y + 1 &&
+      p.z + radius > z &&
+      p.z - radius < z + 1
+    );
   }
 
   // A harvested Dew Fruit bush comes back after CONFIG.growth.fruitRegrow seconds.

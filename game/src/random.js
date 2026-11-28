@@ -35,18 +35,6 @@ export class RNG {
     return Math.floor(this.float(min, max + 1));
   }
 
-  pick(list) {
-    return list[Math.floor(this.next() * list.length)];
-  }
-
-  chance(probability) {
-    return this.next() < probability;
-  }
-
-  sign() {
-    return this.next() < 0.5 ? -1 : 1;
-  }
-
   // Fisher–Yates in place; returns the same array so callers can chain.
   shuffle(list) {
     for (let i = list.length - 1; i > 0; i--) {
@@ -62,6 +50,8 @@ export class RNG {
   weighted(entries) {
     let total = 0;
     for (const entry of entries) total += entry.weight;
+    // A zero-weight table would otherwise always hand back its first entry.
+    if (!(total > 0)) return entries[entries.length - 1];
     let roll = this.next() * total;
     for (const entry of entries) {
       roll -= entry.weight;

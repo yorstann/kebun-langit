@@ -194,8 +194,15 @@ export class GameRenderer {
     this.canvas = canvas;
     this.world = world;
     this.time = 0;
-    this.dayAngleStart = 0.16;
+    this.dayAngleStart = CONFIG.sky.startAngle;
     this.clouds = [];
+    // Scratch objects for the per-frame day cycle: the sky is recoloured every frame, and
+    // allocating fresh colours and vectors there was pure garbage for the collector.
+    this.sunVector = new THREE.Vector3();
+    this.lightOffset = new THREE.Vector3(0, 12, 0);
+    this.topColor = new THREE.Color();
+    this.horizonColor = new THREE.Color();
+    this.bottomColor = new THREE.Color();
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -374,6 +381,7 @@ export class GameRenderer {
       cluster.position.set(Math.cos(angle) * radius, rng.float(-30, -7), Math.sin(angle) * radius);
       cluster.userData.speed = rng.float(0.7, 1.8);
       cluster.userData.bob = rng.float(0, Math.PI * 2);
+      cluster.userData.baseY = cluster.position.y;
       cluster.renderOrder = 1;
       this.scene.add(cluster);
       this.clouds.push(cluster);
@@ -758,19 +766,20 @@ export class GameRenderer {
     const day = smoothstep(-0.12, 0.24, elevation);
     const golden = clamp01(1 - Math.abs(elevation - 0.16) / 0.34);
 
-    const sunDirection = new THREE.Vector3(
-      Math.cos(angle) * 0.92,
-      Math.sin(angle),
-      -0.34,
-    ).normalize();
+    const sunDirection = this.sunVector
+      .set(Math.cos(angle) * 0.92, Math.sin(angle), -0.34)
+      .normalize();
 
-    const top = COLORS.nightTop.clone().lerp(COLORS.dayTop, day).lerp(COLORS.goldenTop, golden * 0.35);
-    const horizon = COLORS.nightHorizon
-      .clone()
+    const top = this.topColor
+      .copy(COLORS.nightTop)
+      .lerp(COLORS.dayTop, day)
+      .lerp(COLORS.goldenTop, golden * 0.35);
+    const horizon = this.horizonColor
+      .copy(COLORS.nightHorizon)
       .lerp(COLORS.dayHorizon, day)
       .lerp(COLORS.goldenHorizon, golden * 0.8);
-    const bottom = COLORS.nightBottom
-      .clone()
+    const bottom = this.bottomColor
+      .copy(COLORS.nightBottom)
       .lerp(COLORS.dayBottom, day)
       .lerp(COLORS.goldenBottom, golden * 0.6);
 
@@ -785,7 +794,7 @@ export class GameRenderer {
 
     this.sunLight.color.copy(COLORS.sunLow).lerp(COLORS.sunHigh, day);
     this.sunLight.intensity = 0.1 + 1.15 * day;
-    this.sunLight.position.copy(sunDirection).multiplyScalar(120).add(new THREE.Vector3(0, 12, 0));
+    this.sunLight.position.copy(sunDirection).multiplyScalar(120).add(this.lightOffset);
 
     this.ambient.intensity = 0.24 + 0.42 * day;
     this.ambient.color.copy(horizon);
@@ -810,7 +819,9 @@ export class GameRenderer {
 
     for (const cloud of this.clouds) {
       cloud.position.x += cloud.userData.speed * dt;
-      cloud.position.y += Math.sin(elapsed * 0.25 + cloud.userData.bob) * 0.02;
+      // Bob around a stored base height: adding a sin offset every frame would integrate
+      // and make the drift frame-rate dependent.
+      cloud.position.y = cloud.userData.baseY + Math.sin(elapsed * 0.25 + cloud.userData.bob) * 0.6;
       if (cloud.position.x > 210) cloud.position.x = -210;
     }
     this.stars.rotation.y = elapsed * 0.004;

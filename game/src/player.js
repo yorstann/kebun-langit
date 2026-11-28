@@ -5,6 +5,9 @@ import { CONFIG } from './config.js';
 
 const PLAYER = CONFIG.player;
 const EPS = 1e-4;
+// The first mousemove after pointer lock sometimes reports the cursor's whole trip to the
+// centre of the window; applying that would snap the view. Anything this large is discarded.
+const LOCK_SPIKE = 260;
 
 export class Player {
   constructor(world, camera, canvas) {
@@ -64,10 +67,18 @@ export class Player {
       this.keys.delete(event.code);
     });
     window.addEventListener('blur', () => this.keys.clear());
+    // A tab switch may not fire blur, and a held key would otherwise stay down for good.
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.keys.clear();
+    });
 
     document.addEventListener('mousemove', (event) => {
       if (!this.enabled || document.pointerLockElement !== this.canvas) return;
-      this.look(event.movementX, event.movementY);
+      const dx = event.movementX;
+      const dy = event.movementY;
+      if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+      if (Math.abs(dx) > LOCK_SPIKE || Math.abs(dy) > LOCK_SPIKE) return;
+      this.look(dx, dy);
     });
   }
 
