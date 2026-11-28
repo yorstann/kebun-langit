@@ -1,173 +1,151 @@
-// Boot: renderer, the island, the day clock and the title / play / pause state machine.
-
-import * as THREE from 'three';
-import { CONFIG } from './config.js';
-import { seedFromUrl } from './random.js';
+// Boot and the game state machine: title → playing → paused, with the render loop.
+import { GameRenderer } from './render.js';
 import { World } from './world.js';
 import { Player } from './player.js';
-import { SkyRig, createRenderer } from './render.js';
 
 const canvas = document.getElementById('game');
 const titleScreen = document.getElementById('title');
 const pauseScreen = document.getElementById('pause');
-const crosshair = document.getElementById('crosshair');
-const seedTag = document.getElementById('seedTag');
-const bestLabel = document.getElementById('bestScore');
+const hud = document.getElementById('hud');
+const hint = document.getElementById('hint');
+const bestLabel = document.getElementById('best');
+const playButton = document.getElementById('play');
+const resumeButton = document.getElementById('resume');
 
-const renderer = createRenderer(canvas);
-const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(
-  CONFIG.render.fov,
-  window.innerWidth / window.innerHeight,
-  CONFIG.render.near,
-  CONFIG.render.far,
-);
-const sky = new SkyRig(scene);
-const player = new Player(camera, canvas);
+const params = new URLSearchParams(window.location.search);
+const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
+const seed = Number.isFinite(seedParam) && seedParam >= 0
+  ? seedParam >>> 0
+  : (Math.random() * 0xffffffff) >>> 0;
 
-const state = {
-  mode: 'title', // 'title' | 'playing' | 'paused'
-  seed: seedFromUrl(),
-  world: null,
-  island: null,
-  dayClock: CONFIG.day.startPhase,
-  titleClock: 0,
-  best: readBest(),
+const world = new World(seed);
+const gameRenderer = new GameRenderer(canvas, world);
+const player = new Player(world, gameRenderer.camera, canvas);
+
+let state = 'title';
+let elapsed = 0;
+let hintTimer = 0;
+
+player.onFall = () => {
+  player.spawn();
 };
 
-function readBest() {
+function showBestScore() {
   try {
-    return Number(window.localStorage.getItem('kebunLangit.best') || 0) || 0;
+    const best = Number.parseInt(localStorage.getItem('kebunLangitBest') ?? '', 10);
+    bestLabel.textContent = Number.isFinite(best) ? String(best) : '—';
   } catch {
-    return 0;
+    bestLabel.textContent = '—';
   }
 }
 
-function showBest() {
-  if (bestLabel) bestLabel.textContent = state.best > 0 ? String(state.best) : '—';
+function requestLock() {
+  const result = canvas.requestPointerLock();
+  if (result && typeof result.catch === 'function') result.catch(() => {});
 }
 
-function disposeTree(root) {
-  root.traverse((child) => {
-    if (child.geometry) child.geometry.dispose();
-  });
+function showHint() {
+  hint.classList.remove('fade');
+  window.clearTimeout(hintTimer);
+  hintTimer = window.setTimeout(() => hint.classList.add('fade'), 10000);
 }
 
-function loadIsland(seed) {
-  const world = new World(seed);
-  if (state.island) {
-    scene.remove(state.island);
-    disposeTree(state.island);
-  }
-  state.world = world;
-  state.island = world.buildMeshes();
-  scene.add(state.island);
-  player.spawnAt(world);
-  if (seedTag) seedTag.textContent = `seed ${world.seed}`;
-  return world;
-}
-
-function startPlay() {
-  if (!state.world) loadIsland(state.seed);
-  state.mode = 'playing';
+function startPlaying() {
   titleScreen.classList.add('hidden');
   pauseScreen.classList.add('hidden');
-  crosshair.classList.remove('hidden');
-  player.enabled = true;
-  player.syncCamera();
-  player.requestLock();
+  hud.classList.remove('hidden');
+  player.spawn();
+  player.setEnabled(true);
+  state = 'playing';
+  showHint();
+  requestLock();
 }
 
-function pauseGame() {
-  if (state.mode !== 'playing') return;
-  state.mode = 'paused';
-  player.enabled = false;
-  pauseScreen.classList.remove('hidden');
-  crosshair.classList.add('hidden');
-}
-
-function resumeGame() {
-  if (state.mode !== 'paused') return;
-  state.mode = 'playing';
+function markPlaying() {
+  state = 'playing';
   pauseScreen.classList.add('hidden');
-  crosshair.classList.remove('hidden');
-  player.enabled = true;
-  player.requestLock();
+  player.setEnabled(true);
 }
 
-function newIsland(playing = state.mode === 'playing') {
-  state.seed = Math.floor(Math.random() * 0xffffffff) >>> 0;
-  state.dayClock = CONFIG.day.startPhase;
-  loadIsland(state.seed);
-  if (playing) {
-    player.enabled = true;
-    player.syncCamera();
-    player.requestLock();
-  }
+function pausePlaying() {
+  if (state !== 'playing') return;
+  state = 'paused';
+  player.setEnabled(false);
+  gameRenderer.setHighlight(null);
+  pauseScreen.classList.remove('hidden');
+  if (document.pointerLockElement === canvas) document.exitPointerLock();
 }
 
-function respawn() {
-  if (!state.world) return;
-  player.spawnAt(state.world);
-  player.enabled = state.mode === 'playing';
+function resumePlaying() {
+  if (state !== 'paused') return;
+  if (document.pointerLockElement === canvas) markPlaying();
+  else requestLock();
 }
 
-player.onLockChange = (locked) => {
-  if (!locked && state.mode === 'playing') pauseGame();
-};
-player.onRestart = () => newIsland();
+function beginFromTitle() {
+  if (state !== 'title') return;
+  startPlaying();
+}
 
-titleScreen.addEventListener('click', () => {
-  if (state.mode === 'paused') resumeGame();
-  else if (state.mode === 'title') startPlay();
-});
-pauseScreen.addEventListener('click', resumeGame);
+playButton.addEventListener('click', beginFromTitle);
+resumeButton.addEventListener('click', resumePlaying);
 
 canvas.addEventListener('click', () => {
-  if (state.mode === 'playing' && !player.locked) player.requestLock();
-});
-canvas.addEventListener('contextmenu', (event) => event.preventDefault());
-
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  if (state === 'playing' && document.pointerLockElement !== canvas) requestLock();
 });
 
-function updateTitleCamera() {
-  const t = CONFIG.titleCamera;
-  const angle = state.titleClock * t.orbitSpeed;
-  camera.position.set(Math.cos(angle) * t.radius, t.height, Math.sin(angle) * t.radius);
-  camera.lookAt(t.lookAt[0], t.lookAt[1], t.lookAt[2]);
-}
+document.addEventListener('pointerlockchange', () => {
+  const locked = document.pointerLockElement === canvas;
+  if (locked && state === 'paused') markPlaying();
+  else if (!locked && state === 'playing') pausePlaying();
+});
 
-let lastTime = performance.now();
+
+window.addEventListener('keydown', (event) => {
+  if (state === 'title' && (event.code === 'Enter' || event.code === 'Space')) {
+    event.preventDefault();
+    beginFromTitle();
+  } else if (state === 'playing' && event.code === 'Escape') {
+    pausePlaying();
+  }
+});
+
+window.addEventListener('resize', () => gameRenderer.resize());
 
 function frame(now) {
-  const dt = Math.min((now - lastTime) / 1000, 0.05);
-  lastTime = now;
+  const dt = Math.min((now - frame.last) / 1000 || 0, 0.05);
+  frame.last = now;
 
-  if (state.mode === 'playing') {
-    state.dayClock = (state.dayClock + dt / CONFIG.day.lengthSeconds) % 1;
-    sky.update(state.dayClock, dt);
-    player.update(dt, state.world);
-    if (player.position.y < CONFIG.player.killPlaneY) respawn();
-  } else if (state.mode === 'title') {
-    state.titleClock += dt;
-    sky.update(CONFIG.day.startPhase, dt);
-    updateTitleCamera();
+  if (state === 'playing') {
+    elapsed += dt;
+    player.update(dt);
+    const hit = world.raycast(gameRenderer.camera.position, player.getLookDirection(), 5);
+    gameRenderer.setHighlight(hit);
+    gameRenderer.update(dt, elapsed);
   } else {
-    sky.update(state.dayClock, dt);
+    elapsed += dt;
+    gameRenderer.setHighlight(null);
+    if (state === 'title') gameRenderer.setTitleCamera(elapsed);
+    gameRenderer.update(state === 'title' ? dt : 0, elapsed, true);
   }
 
-  renderer.render(scene, camera);
-  requestAnimationFrame(frame);
+  gameRenderer.render();
+  window.requestAnimationFrame(frame);
 }
 
-loadIsland(state.seed);
-showBest();
-updateTitleCamera();
-requestAnimationFrame(frame);
+// A small handle for debugging and for staging screenshot scenes later.
+window.__kebun = {
+  seed,
+  world,
+  renderer: gameRenderer,
+  player,
+  get state() {
+    return state;
+  },
+  start: startPlaying,
+};
 
-// Handy for screenshots and debugging; later prompts build on this.
-window.__kebun = { state, player, sky, scene, camera, renderer, newIsland };
+showBestScore();
+gameRenderer.setTitleCamera(0);
+frame.last = performance.now();
+window.requestAnimationFrame(frame);

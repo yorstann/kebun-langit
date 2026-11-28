@@ -1,243 +1,286 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Kebun Langit — Sky Garden</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%237fe7ff'/%3E%3Crect x='6' y='14' width='20' height='5' fill='%236abe30'/%3E%3Crect x='9' y='19' width='14' height='6' fill='%237a5230'/%3E%3C/svg%3E" />
-<style>
-  :root {
-    --ink: #fff8e9;
-    --dew: #7fe7ff;
-    --leaf: #9be86a;
-    --panel: rgba(10, 20, 36, 0.52);
-  }
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kebun Langit</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%237ec8f7'/%3E%3Cpath d='M16 26V13' stroke='%23a9743f' stroke-width='3'/%3E%3Ccircle cx='16' cy='10' r='6' fill='%236abe30'/%3E%3C/svg%3E"
+    />
+    <style>
+      :root {
+        --leaf: #6abe30;
+        --gold: #f7c744;
+        --ink: #0b1a24;
+        --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      }
 
-  * { box-sizing: border-box; }
+      * {
+        box-sizing: border-box;
+      }
 
-  html, body {
-    margin: 0;
-    height: 100%;
-    overflow: hidden;
-    background: #0b1426;
-    color: var(--ink);
-    font-family: ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    -webkit-font-smoothing: antialiased;
-  }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #0b1a24;
+        font-family: var(--font);
+        color: #ffffff;
+        user-select: none;
+      }
 
-  #game {
-    position: fixed;
-    inset: 0;
-    display: block;
-    width: 100vw;
-    height: 100vh;
-    outline: none;
-  }
+      #game {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        cursor: default;
+      }
 
-  .screen {
-    position: fixed;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background:
-      radial-gradient(120% 85% at 50% 20%, rgba(8, 16, 32, 0.5) 0%, rgba(8, 16, 32, 0) 55%),
-      radial-gradient(120% 90% at 50% 100%, rgba(6, 12, 24, 0.75) 0%, rgba(6, 12, 24, 0) 60%);
-    cursor: pointer;
-    user-select: none;
-  }
+      .hidden {
+        display: none !important;
+      }
 
-  .screen.hidden { display: none; }
+      /* ---------- overlays ---------- */
 
-  .title-inner {
-    width: min(780px, 92vw);
-    text-align: center;
-    transform: translateY(-11vh);
-  }
+      .screen {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 20;
+      }
 
-  .eyebrow {
-    margin: 0 0 10px;
-    font-size: 13px;
-    letter-spacing: 0.42em;
-    text-transform: uppercase;
-    color: rgba(255, 248, 233, 0.74);
-  }
+      #title {
+        background: radial-gradient(ellipse at 50% 45%, rgba(8, 18, 30, 0.05) 0%, rgba(6, 14, 26, 0.62) 100%);
+        text-align: center;
+      }
 
-  h1 {
-    margin: 0;
-    font-size: clamp(46px, 8.4vw, 96px);
-    line-height: 0.95;
-    font-weight: 900;
-    letter-spacing: 0.055em;
-    color: #fffaf0;
-    text-shadow:
-      0 3px 0 rgba(46, 92, 34, 0.55),
-      0 14px 26px rgba(12, 26, 18, 0.5),
-      0 0 60px rgba(255, 214, 140, 0.35);
-  }
+      .title-inner {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.9rem;
+        padding: 2rem;
+        max-width: 44rem;
+      }
 
-  .subtitle {
-    margin: 14px 0 0;
-    font-size: clamp(15px, 1.8vw, 21px);
-    font-style: italic;
-    letter-spacing: 0.02em;
-    color: #ffe9c4;
-    text-shadow: 0 2px 10px rgba(10, 20, 34, 0.6);
-  }
+      h1 {
+        margin: 0;
+        font-size: clamp(2.8rem, 8vw, 6rem);
+        letter-spacing: 0.14em;
+        font-weight: 900;
+        line-height: 1;
+        color: #fff8e2;
+        text-shadow: 0 4px 0 rgba(35, 68, 30, 0.55), 0 14px 40px rgba(0, 0, 0, 0.55);
+      }
 
-  .cta {
-    display: inline-block;
-    margin: 30px 0 6px;
-    padding: 12px 26px;
-    border: 1px solid rgba(255, 248, 233, 0.6);
-    border-radius: 999px;
-    background: var(--panel);
-    font-size: 15px;
-    font-weight: 700;
-    letter-spacing: 0.2em;
-    text-transform: uppercase;
-    color: #fffaf0;
-    animation: breathe 2.6s ease-in-out infinite;
-  }
+      .subtitle {
+        margin: 0;
+        font-size: clamp(0.95rem, 2.1vw, 1.3rem);
+        letter-spacing: 0.04em;
+        color: #e8f7d6;
+        text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
+      }
 
-  @keyframes breathe {
-    0%, 100% { transform: translateY(0); box-shadow: 0 0 0 rgba(255, 236, 180, 0); }
-    50% { transform: translateY(-2px); box-shadow: 0 0 26px rgba(255, 231, 160, 0.35); }
-  }
+      .primary {
+        margin-top: 0.6rem;
+        border: 0;
+        border-radius: 999px;
+        padding: 0.9rem 2.1rem;
+        background: linear-gradient(180deg, #ffe28a, var(--gold));
+        color: #3a2a06;
+        font: inherit;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        font-size: 1.05rem;
+        cursor: pointer;
+        box-shadow: 0 6px 0 #b8892a, 0 12px 28px rgba(0, 0, 0, 0.45);
+        transition: transform 120ms ease, box-shadow 120ms ease;
+      }
 
-  .controls {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px 14px;
-    justify-content: center;
-    margin: 26px auto 0;
-    padding: 14px 18px;
-    max-width: 620px;
-    border-radius: 14px;
-    background: rgba(12, 22, 38, 0.42);
-    border: 1px solid rgba(255, 248, 233, 0.16);
-    font-size: 13.5px;
-    color: rgba(255, 248, 233, 0.88);
-  }
+      .primary:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 8px 0 #b8892a, 0 16px 32px rgba(0, 0, 0, 0.5);
+      }
 
-  .controls span b {
-    display: inline-block;
-    padding: 1px 7px;
-    margin-right: 5px;
-    border-radius: 5px;
-    background: rgba(255, 248, 233, 0.14);
-    font-weight: 700;
-    color: #ffffff;
-  }
+      .primary:active {
+        transform: translateY(2px);
+        box-shadow: 0 3px 0 #b8892a, 0 8px 18px rgba(0, 0, 0, 0.45);
+      }
 
-  .best {
-    margin: 16px 0 0;
-    font-size: 13px;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: rgba(255, 248, 233, 0.6);
-  }
+      .controls {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(11rem, auto));
+        gap: 0.35rem 1.6rem;
+        margin-top: 0.8rem;
+        padding: 0.9rem 1.4rem;
+        border-radius: 1rem;
+        background: rgba(9, 22, 32, 0.5);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        font-size: 0.88rem;
+        color: #d8e8f2;
+        text-align: left;
+      }
 
-  h2 {
-    margin: 0;
-    font-size: clamp(34px, 5vw, 56px);
-    font-weight: 900;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
+      .controls span {
+        opacity: 0.92;
+      }
 
-  #crosshair {
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    width: 18px;
-    height: 18px;
-    margin: -9px 0 0 -9px;
-    pointer-events: none;
-    opacity: 0.9;
-  }
+      .controls kbd {
+        display: inline-block;
+        min-width: 1.4rem;
+        padding: 0.05rem 0.4rem;
+        margin-right: 0.35rem;
+        border-radius: 0.35rem;
+        background: rgba(255, 255, 255, 0.14);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        font: inherit;
+        font-weight: 700;
+        font-size: 0.8rem;
+        text-align: center;
+      }
 
-  #crosshair::before,
-  #crosshair::after {
-    content: "";
-    position: absolute;
-    background: #ffffff;
-    box-shadow: 0 0 3px rgba(0, 0, 0, 0.85);
-  }
+      .best {
+        margin: 0.3rem 0 0;
+        font-size: 0.85rem;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #ffe9b0;
+        opacity: 0.85;
+      }
 
-  #crosshair::before {
-    left: 50%;
-    top: 0;
-    width: 2px;
-    height: 100%;
-    margin-left: -1px;
-  }
+      #pause {
+        background: rgba(6, 14, 26, 0.66);
+        flex-direction: column;
+        gap: 1rem;
+      }
 
-  #crosshair::after {
-    top: 50%;
-    left: 0;
-    height: 2px;
-    width: 100%;
-    margin-top: -1px;
-  }
+      #pause h2 {
+        margin: 0;
+        font-size: clamp(2rem, 5vw, 3.2rem);
+        letter-spacing: 0.2em;
+        text-shadow: 0 6px 24px rgba(0, 0, 0, 0.6);
+      }
 
-  #crosshair.hidden { display: none; }
+      #pause p {
+        margin: 0;
+        color: #cfe4f0;
+        font-size: 0.95rem;
+      }
 
-  #seedTag {
-    position: fixed;
-    right: 14px;
-    bottom: 12px;
-    font-family: ui-monospace, "Cascadia Mono", Menlo, monospace;
-    font-size: 11px;
-    letter-spacing: 0.08em;
-    color: rgba(255, 248, 233, 0.4);
-    pointer-events: none;
-  }
-</style>
-</head>
-<body>
-  <canvas id="game"></canvas>
+      /* ---------- HUD ---------- */
 
-  <div id="title" class="screen">
-    <div class="title-inner">
-      <p class="eyebrow">A garden above the clouds</p>
-      <h1>KEBUN LANGIT</h1>
-      <p class="subtitle">Tanam benih. Jaga pulau. Mekarkan langit.</p>
-      <p class="cta">Click to play</p>
-      <div class="controls">
-        <span><b>W A S D</b> move</span>
-        <span><b>Mouse</b> look</span>
-        <span><b>Space</b> jump</span>
-        <span><b>Shift</b> sprint</span>
-        <span><b>R</b> new island</span>
-        <span><b>Esc</b> pause</span>
+      #hud {
+        position: fixed;
+        inset: 0;
+        z-index: 10;
+        pointer-events: none;
+      }
+
+      #crosshair {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 20px;
+        height: 20px;
+        transform: translate(-50%, -50%);
+      }
+
+      #crosshair::before,
+      #crosshair::after {
+        content: '';
+        position: absolute;
+        background: rgba(255, 255, 255, 0.92);
+        box-shadow: 0 0 4px rgba(0, 0, 0, 0.8);
+      }
+
+      #crosshair::before {
+        left: 9px;
+        top: 0;
+        width: 2px;
+        height: 20px;
+      }
+
+      #crosshair::after {
+        top: 9px;
+        left: 0;
+        width: 20px;
+        height: 2px;
+      }
+
+      #hint {
+        position: absolute;
+        left: 1.2rem;
+        bottom: 1.2rem;
+        padding: 0.6rem 0.9rem;
+        border-radius: 0.7rem;
+        background: rgba(8, 20, 30, 0.5);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        font-size: 0.8rem;
+        line-height: 1.5;
+        color: #dcecf5;
+        transition: opacity 1.2s ease;
+      }
+
+      #hint.fade {
+        opacity: 0;
+      }
+
+      #hint kbd {
+        display: inline-block;
+        padding: 0 0.3rem;
+        border-radius: 0.3rem;
+        background: rgba(255, 255, 255, 0.16);
+        font: inherit;
+        font-weight: 700;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+
+    <div id="hud" class="hidden">
+      <div id="crosshair"></div>
+      <div id="hint">
+        <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move &nbsp; <kbd>Mouse</kbd> look &nbsp;
+        <kbd>Space</kbd> jump &nbsp; <kbd>Shift</kbd> sprint &nbsp; <kbd>Esc</kbd> pause
       </div>
-      <p class="best">Best score <span id="bestScore">—</span></p>
     </div>
-  </div>
 
-  <div id="pause" class="screen hidden">
-    <div class="title-inner">
-      <h2>Paused</h2>
-      <p class="subtitle">The garden waits for you.</p>
-      <p class="cta">Click to keep playing</p>
-      <div class="controls">
-        <span><b>R</b> new island</span>
-        <span><b>Esc</b> release the mouse</span>
+    <div id="title" class="screen">
+      <div class="title-inner">
+        <h1>KEBUN LANGIT</h1>
+        <p class="subtitle">Tanam benih. Jaga pulau. Mekarkan langit.</p>
+        <button id="play" class="primary">Click to play</button>
+        <div class="controls">
+          <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</span>
+          <span><kbd>Mouse</kbd> Look</span>
+          <span><kbd>Space</kbd> Jump</span>
+          <span><kbd>Shift</kbd> Sprint</span>
+          <span><kbd>Esc</kbd> Release pointer</span>
+        </div>
+        <p class="best">Best score <span id="best">—</span></p>
       </div>
     </div>
-  </div>
 
-  <div id="crosshair" class="hidden"></div>
-  <div id="seedTag">seed</div>
+    <div id="pause" class="screen hidden">
+      <h2>PAUSED</h2>
+      <button id="resume" class="primary">Click to resume</button>
+      <p>Press Esc to release the mouse at any time.</p>
+    </div>
 
-  <script type="importmap">
-  {
-    "imports": {
-      "three": "./vendor/three.min.js"
-    }
-  }
-  </script>
-  <script type="module" src="./src/main.js"></script>
-</body>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "./vendor/three.min.js"
+        }
+      }
+    </script>
+    <script type="module" src="./src/main.js"></script>
+  </body>
 </html>

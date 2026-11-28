@@ -1,373 +1,560 @@
-// The look of the sky: gradient dome, sun and moon, stars, drifting clouds, fog and sunlight.
-
+// The three.js scene: sky and day cycle, sun and moon, drifting clouds, lighting, fog,
+// and one merged, face-culled mesh per chunk of the island.
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
+import { BLOCKS, DECOR_KINDS, BlockKind } from './blocks.js';
+import { hash3 } from './random.js';
 
-const S = CONFIG.sky;
+const FACES = [
+  { dir: [1, 0, 0], corners: [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]], shade: 0.9 },
+  { dir: [-1, 0, 0], corners: [[0, 0, 1], [0, 1, 1], [0, 1, 0], [0, 0, 0]], shade: 0.78 },
+  { dir: [0, 1, 0], corners: [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]], shade: 1.0 },
+  { dir: [0, -1, 0], corners: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], shade: 0.52 },
+  { dir: [0, 0, 1], corners: [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]], shade: 0.94 },
+  { dir: [0, 0, -1], corners: [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]], shade: 0.72 },
+];
 
-const PALETTES = CONFIG.palettes.map((entry) => ({
-  p: entry.p,
-  top: new THREE.Color(entry.top),
-  mid: new THREE.Color(entry.mid),
-  bottom: new THREE.Color(entry.bottom),
-  fog: new THREE.Color(entry.fog),
-  light: new THREE.Color(entry.light),
-  lightIntensity: entry.lightIntensity,
-  hemiSky: new THREE.Color(entry.hemiSky),
-  hemiGround: new THREE.Color(entry.hemiGround),
-  hemiIntensity: entry.hemiIntensity,
-  sun: new THREE.Color(entry.sun),
-  starOpacity: entry.starOpacity,
-}));
+const SKY_VERTEX = `
+  varying vec3 vDirection;
+  void main() {
+    vDirection = normalize(position);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
 
-const sample = {
-  top: new THREE.Color(),
-  mid: new THREE.Color(),
-  bottom: new THREE.Color(),
-  fog: new THREE.Color(),
-  light: new THREE.Color(),
-  hemiSky: new THREE.Color(),
-  hemiGround: new THREE.Color(),
-  sun: new THREE.Color(),
-  lightIntensity: 1,
-  hemiIntensity: 1,
-  starOpacity: 0,
+const SKY_FRAGMENT = `
+  uniform vec3 topColor;
+  uniform vec3 horizonColor;
+  uniform vec3 bottomColor;
+  uniform vec3 sunColor;
+  uniform vec3 sunDirection;
+  varying vec3 vDirection;
+  void main() {
+    vec3 dir = normalize(vDirection);
+    float height = dir.y;
+    vec3 color = mix(horizonColor, topColor, smoothstep(0.0, 0.6, height));
+    color = mix(bottomColor, color, smoothstep(-0.4, 0.02, height));
+    float sun = max(dot(dir, normalize(sunDirection)), 0.0);
+    color += sunColor * pow(sun, 32.0) * 0.6;
+    color += sunColor * pow(sun, 5.0) * 0.12;
+    gl_FragColor = vec4(color, 1.0);
+  }
+`;
+
+const COLORS = {
+  nightTop: new THREE.Color(0x07102a),
+  dayTop: new THREE.Color(0x5ab6ef),
+  goldenTop: new THREE.Color(0x86c4f0),
+  nightHorizon: new THREE.Color(0x18264c),
+  dayHorizon: new THREE.Color(0xcfeaff),
+  goldenHorizon: new THREE.Color(0xffe0aa),
+  nightBottom: new THREE.Color(0x0a1532),
+  dayBottom: new THREE.Color(0x9fcbe6),
+  goldenBottom: new THREE.Color(0xffd08a),
+  sunLow: new THREE.Color(0xffb070),
+  sunHigh: new THREE.Color(0xfff6e0),
+  sunDisc: new THREE.Color(0xfff4cf),
+  moon: new THREE.Color(0xe6f1ff),
 };
 
-function samplePalette(phase) {
-  const t = ((phase % 1) + 1) % 1;
-  let i = 0;
-  while (i < PALETTES.length - 2 && t > PALETTES[i + 1].p) i++;
-  const a = PALETTES[i];
-  const b = PALETTES[i + 1];
-  const span = Math.max(1e-5, b.p - a.p);
-  const k = Math.min(1, Math.max(0, (t - a.p) / span));
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+const smoothstep = (edge0, edge1, value) => {
+  const t = clamp01((value - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+};
 
-  sample.top.copy(a.top).lerp(b.top, k);
-  sample.mid.copy(a.mid).lerp(b.mid, k);
-  sample.bottom.copy(a.bottom).lerp(b.bottom, k);
-  sample.fog.copy(a.fog).lerp(b.fog, k);
-  sample.light.copy(a.light).lerp(b.light, k);
-  sample.hemiSky.copy(a.hemiSky).lerp(b.hemiSky, k);
-  sample.hemiGround.copy(a.hemiGround).lerp(b.hemiGround, k);
-  sample.sun.copy(a.sun).lerp(b.sun, k);
-  sample.lightIntensity = a.lightIntensity + (b.lightIntensity - a.lightIntensity) * k;
-  sample.hemiIntensity = a.hemiIntensity + (b.hemiIntensity - a.hemiIntensity) * k;
-  sample.starOpacity = a.starOpacity + (b.starOpacity - a.starOpacity) * k;
-  return sample;
-}
+class GeometryBuilder {
+  constructor() {
+    this.positions = [];
+    this.normals = [];
+    this.colors = [];
+  }
 
-function radialTexture(stops) {
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d');
-  const gradient = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
-  for (const [offset, color] of stops) gradient.addColorStop(offset, color);
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, 128, 128);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
+  vertex(px, py, pz, nx, ny, nz, color, shade) {
+    this.positions.push(px, py, pz);
+    this.normals.push(nx, ny, nz);
+    this.colors.push(color.r * shade, color.g * shade, color.b * shade);
+  }
 
-function mergeBoxes(boxes) {
-  const positions = [];
-  const normals = [];
-  const colors = [];
-  const color = new THREE.Color(0xffffff);
-  for (const box of boxes) {
-    const source = new THREE.BoxGeometry(box.w, box.h, box.d).toNonIndexed();
-    source.translate(box.x, box.y, box.z);
-    const pos = source.attributes.position.array;
-    const nor = source.attributes.normal.array;
-    color.set(box.color ?? 0xffffff);
-    for (let i = 0; i < pos.length; i += 3) {
-      positions.push(pos[i], pos[i + 1], pos[i + 2]);
-      normals.push(nor[i], nor[i + 1], nor[i + 2]);
-      colors.push(color.r, color.g, color.b);
+  quad(corners, normal, color, shade) {
+    const [a, b, c, d] = corners;
+    this.vertex(a[0], a[1], a[2], normal[0], normal[1], normal[2], color, shade);
+    this.vertex(b[0], b[1], b[2], normal[0], normal[1], normal[2], color, shade);
+    this.vertex(c[0], c[1], c[2], normal[0], normal[1], normal[2], color, shade);
+    this.vertex(a[0], a[1], a[2], normal[0], normal[1], normal[2], color, shade);
+    this.vertex(c[0], c[1], c[2], normal[0], normal[1], normal[2], color, shade);
+    this.vertex(d[0], d[1], d[2], normal[0], normal[1], normal[2], color, shade);
+  }
+
+  cube(x, y, z, color, shadeBias = 1) {
+    for (const face of FACES) {
+      const corners = face.corners.map(([cx, cy, cz]) => [x + cx, y + cy, z + cz]);
+      this.quad(corners, face.dir, color, face.shade * shadeBias);
     }
-    source.dispose();
   }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geometry.computeBoundingSphere();
-  return geometry;
+
+  box(cx, cy, cz, sx, sy, sz, color, shadeBias = 1) {
+    for (const face of FACES) {
+      const corners = face.corners.map(([cx2, cy2, cz2]) => [
+        cx + (cx2 - 0.5) * sx,
+        cy + (cy2 - 0.5) * sy,
+        cz + (cz2 - 0.5) * sz,
+      ]);
+      this.quad(corners, face.dir, color, face.shade * shadeBias);
+    }
+  }
+
+  geometry(source, matrix, color, shadeBias = 1) {
+    const geometry = source.index ? source.toNonIndexed() : source;
+    const positions = geometry.attributes.position;
+    const normals = geometry.attributes.normal;
+    const normalMatrix = new THREE.Matrix3().getNormalMatrix(matrix);
+    const point = new THREE.Vector3();
+    const normal = new THREE.Vector3();
+    for (let i = 0; i < positions.count; i++) {
+      point.fromBufferAttribute(positions, i).applyMatrix4(matrix);
+      normal.fromBufferAttribute(normals, i).applyMatrix3(normalMatrix).normalize();
+      const shade = normal.y > 0.55 ? 1.0 : normal.y < -0.55 ? 0.55 : 0.82;
+      this.vertex(point.x, point.y, point.z, normal.x, normal.y, normal.z, color, shade * shadeBias);
+    }
+  }
+
+  toGeometry() {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(this.normals, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(this.colors, 3));
+    geometry.computeBoundingSphere();
+    return geometry;
+  }
 }
 
-export class SkyRig {
-  constructor(scene) {
-    this.scene = scene;
-    this.phase = CONFIG.day.startPhase;
-    this.sunDirection = new THREE.Vector3(0.7, 0.4, 0.4).normalize();
+export class GameRenderer {
+  constructor(canvas, world) {
+    this.canvas = canvas;
+    this.world = world;
+    this.time = 0;
+    this.dayAngleStart = 0.16;
     this.clouds = [];
-    this.paintClock = 0;
 
-    scene.fog = new THREE.Fog(0xcae5fa, S.fogNear, S.fogFar);
-
-    this.buildDome();
-    this.buildSunAndMoon();
-    this.buildStars();
-    this.buildClouds();
-    this.buildLights();
-    this.update(this.phase, 0);
-  }
-
-  buildDome() {
-    this.domeCanvas = document.createElement('canvas');
-    this.domeCanvas.width = 16;
-    this.domeCanvas.height = 256;
-    this.domeCtx = this.domeCanvas.getContext('2d');
-    this.domeTexture = new THREE.CanvasTexture(this.domeCanvas);
-    this.domeTexture.colorSpace = THREE.SRGBColorSpace;
-    this.domeTexture.magFilter = THREE.LinearFilter;
-    this.domeTexture.minFilter = THREE.LinearFilter;
-
-    const geometry = new THREE.SphereGeometry(S.radius, 32, 20);
-    const material = new THREE.MeshBasicMaterial({
-      map: this.domeTexture,
-      side: THREE.BackSide,
-      fog: false,
-      depthWrite: false,
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
     });
-    this.dome = new THREE.Mesh(geometry, material);
-    this.dome.renderOrder = -10;
-    this.dome.frustumCulled = false;
-    this.scene.add(this.dome);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, CONFIG.render.maxPixelRatio));
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    this.scene = new THREE.Scene();
+    this.scene.fog = new THREE.Fog(COLORS.dayHorizon, CONFIG.sky.fogNear, CONFIG.sky.fogFar);
+
+    this.camera = new THREE.PerspectiveCamera(
+      CONFIG.player.fov,
+      window.innerWidth / window.innerHeight,
+      0.08,
+      1400,
+    );
+
+    this.sharedChunkMaterial = new THREE.MeshLambertMaterial({
+      vertexColors: true,
+      flatShading: true,
+    });
+
+    this.unitOctahedron = new THREE.OctahedronGeometry(0.5, 0);
+    this.chunkMeshes = new Map();
+
+    this.buildSky();
+    this.buildLights();
+    this.buildClouds();
+    this.buildStars();
+    this.buildIsland();
+
+    this.highlight = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(1.005, 1.005, 1.005)),
+      new THREE.LineBasicMaterial({ color: 0xfff8dc, transparent: true, opacity: 0.9 }),
+    );
+    this.highlight.visible = false;
+    this.scene.add(this.highlight);
+
+    this.updateDayCycle(0);
   }
 
-  paintDome() {
-    const { domeCtx: ctx, domeCanvas } = this;
-    // Sphere UVs run v=0 at the south pole to v=1 at the zenith, so canvas y=0 is the zenith
-    // and canvas y=0.5 lands on the horizon, where the haze belongs.
-    const gradient = ctx.createLinearGradient(0, 0, 0, domeCanvas.height);
-    gradient.addColorStop(0, `#${sample.top.getHexString()}`);
-    gradient.addColorStop(0.34, `#${sample.top.clone().lerp(sample.mid, 0.65).getHexString()}`);
-    gradient.addColorStop(0.46, `#${sample.mid.getHexString()}`);
-    gradient.addColorStop(0.5, `#${sample.bottom.getHexString()}`);
-    gradient.addColorStop(1, `#${sample.bottom.clone().multiplyScalar(0.9).getHexString()}`);
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, domeCanvas.width, domeCanvas.height);
-    this.domeTexture.needsUpdate = true;
+  buildSky() {
+    this.skyUniforms = {
+      topColor: { value: COLORS.dayTop.clone() },
+      horizonColor: { value: COLORS.dayHorizon.clone() },
+      bottomColor: { value: COLORS.dayBottom.clone() },
+      sunColor: { value: COLORS.sunDisc.clone() },
+      sunDirection: { value: new THREE.Vector3(1, 0.3, 0) },
+    };
+    const skyMaterial = new THREE.ShaderMaterial({
+      uniforms: this.skyUniforms,
+      vertexShader: SKY_VERTEX,
+      fragmentShader: SKY_FRAGMENT,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+    });
+    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(620, 32, 20), skyMaterial);
+    this.skyDome.renderOrder = -10;
+    this.skyDome.frustumCulled = false;
+    this.scene.add(this.skyDome);
+
+    this.sunDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(1, 32),
+      new THREE.MeshBasicMaterial({ color: COLORS.sunDisc, fog: false, transparent: true, depthWrite: false }),
+    );
+    this.sunDisc.scale.setScalar(26);
+    this.sunDisc.renderOrder = -9;
+    this.scene.add(this.sunDisc);
+
+    this.moonDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(1, 24),
+      new THREE.MeshBasicMaterial({ color: COLORS.moon, fog: false, transparent: true, depthWrite: false }),
+    );
+    this.moonDisc.scale.setScalar(14);
+    this.moonDisc.renderOrder = -9;
+    this.scene.add(this.moonDisc);
   }
 
-  buildSunAndMoon() {
-    const glow = radialTexture([
-      [0, 'rgba(255,255,255,1)'],
-      [0.35, 'rgba(255,255,255,0.85)'],
-      [0.7, 'rgba(255,255,255,0.18)'],
-      [1, 'rgba(255,255,255,0)'],
-    ]);
+  buildLights() {
+    this.sunLight = new THREE.DirectionalLight(COLORS.sunHigh, 1.2);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(CONFIG.render.shadowMapSize, CONFIG.render.shadowMapSize);
+    const extent = CONFIG.render.shadowExtent;
+    this.sunLight.shadow.camera.left = -extent;
+    this.sunLight.shadow.camera.right = extent;
+    this.sunLight.shadow.camera.top = extent;
+    this.sunLight.shadow.camera.bottom = -extent;
+    this.sunLight.shadow.camera.near = 1;
+    this.sunLight.shadow.camera.far = 360;
+    this.sunLight.shadow.bias = -0.0006;
+    this.sunLight.shadow.normalBias = 0.035;
+    this.sunLight.target.position.set(0, 10, 0);
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
 
-    this.sunSprite = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: glow,
-        color: 0xffe6b0,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        fog: false,
-      }),
-    );
-    this.sunSprite.scale.set(130, 130, 1);
-    this.scene.add(this.sunSprite);
+    this.moonLight = new THREE.DirectionalLight(0x9fc4ff, 0);
+    this.moonLight.position.set(-60, 80, -40);
+    this.scene.add(this.moonLight);
 
-    const moonGlow = radialTexture([
-      [0, 'rgba(255,255,255,1)'],
-      [0.4, 'rgba(226,238,255,0.55)'],
-      [1, 'rgba(210,226,255,0)'],
-    ]);
-    this.moonSprite = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: moonGlow,
-        color: 0xdfe9ff,
-        transparent: true,
-        opacity: 0.9,
-        depthWrite: false,
-        fog: false,
-      }),
-    );
-    this.moonSprite.scale.set(46, 46, 1);
-    this.scene.add(this.moonSprite);
+    this.ambient = new THREE.HemisphereLight(COLORS.dayHorizon, 0x586b44, 0.55);
+    this.scene.add(this.ambient);
   }
 
   buildStars() {
-    const positions = [];
-    for (let i = 0; i < S.stars; i++) {
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(Math.random() * 0.96 + 0.02);
-      const r = S.radius * 0.95;
-      const y = Math.cos(phi) * r;
-      if (y < -20) continue;
-      positions.push(
-        Math.sin(phi) * Math.cos(theta) * r,
-        y,
-        Math.sin(phi) * Math.sin(theta) * r,
-      );
+    const count = CONFIG.sky.starCount;
+    const positions = new Float32Array(count * 3);
+    let state = this.world.seed ^ 0x1f123bb5;
+    const random = () => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return state / 4294967296;
+    };
+    for (let i = 0; i < count; i++) {
+      const theta = random() * Math.PI * 2;
+      const phi = Math.acos(2 * random() - 1);
+      const radius = 500;
+      positions[i * 3] = Math.sin(phi) * Math.cos(theta) * radius;
+      positions[i * 3 + 1] = Math.cos(phi) * radius;
+      positions[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * radius;
     }
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    const material = new THREE.PointsMaterial({
-      color: 0xfdfbff,
-      size: 2.4,
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    this.starMaterial = new THREE.PointsMaterial({
+      color: 0xffffff,
+      size: 2.2,
       sizeAttenuation: false,
       transparent: true,
       opacity: 0,
       depthWrite: false,
       fog: false,
     });
-    this.stars = new THREE.Points(geometry, material);
-    this.stars.frustumCulled = false;
+    this.stars = new THREE.Points(geometry, this.starMaterial);
+    this.stars.renderOrder = -9;
     this.scene.add(this.stars);
   }
 
   buildClouds() {
-    const material = new THREE.MeshStandardMaterial({
-      vertexColors: true,
+    const puffGeometry = new THREE.SphereGeometry(1, 7, 5);
+    const material = new THREE.MeshLambertMaterial({
+      color: 0xf7fcff,
       flatShading: true,
-      roughness: 1,
-      metalness: 0,
-      emissive: 0xc3dcf5,
-      emissiveIntensity: 0.5,
-      fog: true,
+      transparent: true,
+      opacity: 0.94,
+    });
+    const rng = this.world.rng;
+    for (let i = 0; i < CONFIG.sky.cloudCount; i++) {
+      const cluster = new THREE.Group();
+      const puffs = rng.int(4, 7);
+      for (let p = 0; p < puffs; p++) {
+        const puff = new THREE.Mesh(puffGeometry, material);
+        puff.position.set(rng.float(-1, 1) * 5, rng.float(-0.4, 0.5) * 2.4, rng.float(-1, 1) * 4.5);
+        puff.scale.set(rng.float(3, 7), rng.float(1.2, 2.2), rng.float(3, 6));
+        cluster.add(puff);
+      }
+      const angle = rng.float(0, Math.PI * 2);
+      const radius = rng.float(38, 190);
+      cluster.position.set(Math.cos(angle) * radius, rng.float(-30, -7), Math.sin(angle) * radius);
+      cluster.userData.speed = rng.float(0.7, 1.8);
+      cluster.userData.bob = rng.float(0, Math.PI * 2);
+      cluster.renderOrder = 1;
+      this.scene.add(cluster);
+      this.clouds.push(cluster);
+    }
+  }
+
+  buildIsland() {
+    const size = CONFIG.world.chunkSize;
+    const occupied = new Set();
+    this.world.forEachBlock((x, y, z) => {
+      occupied.add(`${Math.floor(x / size)},${Math.floor(z / size)}`);
+    });
+    for (const key of occupied) {
+      const [cx, cz] = key.split(',').map(Number);
+      this.buildChunk(cx, cz);
+    }
+  }
+
+  buildChunk(cx, cz) {
+    const size = CONFIG.world.chunkSize;
+    const builder = new GeometryBuilder();
+    const world = this.world;
+    const tint = new THREE.Color();
+
+    world.forEachBlock((x, y, z, kind) => {
+      if (Math.floor(x / size) !== cx || Math.floor(z / size) !== cz) return;
+
+      if (kind === BlockKind.SUNFLOWER) {
+        this.buildSunflower(builder, x, y, z, tint);
+        return;
+      }
+      if (kind === BlockKind.DEW_FRUIT) {
+        this.buildDewBush(builder, x, y, z, tint);
+        return;
+      }
+      if (kind === BlockKind.DEW_CRYSTAL) {
+        this.buildDewCrystal(builder, x, y, z, tint);
+        return;
+      }
+
+      const info = BLOCKS[kind];
+      if (!info) return;
+      const jitter = 0.94 + hash3(x, y, z) * 0.12;
+      tint.setHex(info.color).multiplyScalar(jitter);
+
+      for (let f = 0; f < FACES.length; f++) {
+        const face = FACES[f];
+        const neighbour = world.getBlock(x + face.dir[0], y + face.dir[1], z + face.dir[2]);
+        if (neighbour && !DECOR_KINDS.has(neighbour)) continue;
+        const corners = face.corners.map(([ox, oy, oz]) => [x + ox, y + oy, z + oz]);
+        builder.quad(corners, face.dir, tint, face.shade);
+      }
     });
 
-    for (let i = 0; i < S.cloudPuffs; i++) {
-      const angle = Math.random() * Math.PI * 2;
-      const distance = 18 + Math.random() * S.cloudSpread;
-      // A puff is a wide base with smaller mounds stacked on top, so it reads as cloud.
-      const boxes = [];
-      boxes.push({
-        x: 0,
-        y: 0,
-        z: 0,
-        w: 9 + Math.random() * 9,
-        h: 2.2 + Math.random() * 1.4,
-        d: 7 + Math.random() * 6,
-        color: 0xffffff,
-      });
-      const mounds = 2 + Math.floor(Math.random() * 3);
-      for (let c = 0; c < mounds; c++) {
-        boxes.push({
-          x: (Math.random() - 0.5) * 7,
-          y: 1.1 + Math.random() * 1.1,
-          z: (Math.random() - 0.5) * 5,
-          w: 4 + Math.random() * 6,
-          h: 1.4 + Math.random() * 1.4,
-          d: 3.5 + Math.random() * 4,
-          color: Math.random() > 0.6 ? 0xeef8ff : 0xffffff,
-        });
-      }
-      const mesh = new THREE.Mesh(mergeBoxes(boxes), material);
-      const [low, high] = S.cloudBand;
-      mesh.position.set(
-        Math.cos(angle) * distance,
-        low + Math.random() * (high - low),
-        Math.sin(angle) * distance,
+    if (builder.positions.length === 0) return;
+
+    const geometry = builder.toGeometry();
+    const key = `${cx},${cz}`;
+    const existing = this.chunkMeshes.get(key);
+    if (existing) {
+      existing.geometry.dispose();
+      existing.geometry = geometry;
+      return;
+    }
+    const mesh = new THREE.Mesh(geometry, this.sharedChunkMaterial);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.scene.add(mesh);
+    this.chunkMeshes.set(key, mesh);
+  }
+
+  buildSunflower(builder, x, y, z, tint) {
+    const cx = x + 0.5;
+    const cz = z + 0.5;
+    const stem = tint.setHex(0x4c9a2a);
+    const leaf = tint.setHex(0x65b833);
+    builder.box(cx, y + 0.8, cz, 0.14, 1.5, 0.14, stem);
+    builder.box(cx + 0.16, y + 0.85, cz, 0.3, 0.08, 0.22, leaf);
+    builder.box(cx - 0.16, y + 1.05, cz, 0.26, 0.08, 0.2, leaf);
+
+    const headY = y + 1.62;
+    const petal = tint.setHex(0xf7c744);
+    const heart = tint.setHex(0x8a5a1f);
+    const sway = (hash3(x, y, z) - 0.5) * 0.25;
+    builder.box(cx + sway, headY, cz + 0.02, 0.34, 0.34, 0.14, heart);
+    for (let i = 0; i < 8; i++) {
+      const angle = (i / 8) * Math.PI * 2;
+      builder.box(
+        cx + sway + Math.cos(angle) * 0.3,
+        headY + Math.sin(angle) * 0.3,
+        cz + 0.02,
+        0.22,
+        0.22,
+        0.1,
+        petal,
+        0.9 + (i % 2) * 0.12,
       );
-      mesh.scale.setScalar(0.9 + Math.random() * 0.7);
-      mesh.rotation.y = Math.random() * Math.PI;
-      this.scene.add(mesh);
-      this.clouds.push({
-        mesh,
-        speed: 0.55 + Math.random() * 0.85,
-        bob: Math.random() * Math.PI * 2,
-        baseY: mesh.position.y,
-      });
     }
   }
 
-  buildLights() {
-    this.sun = new THREE.DirectionalLight(0xfff3dc, 2.4);
-    this.sun.castShadow = true;
-    const size = CONFIG.render.shadowMapSize;
-    this.sun.shadow.mapSize.set(size, size);
-    this.sun.shadow.bias = -0.0006;
-    this.sun.shadow.normalBias = 0.05;
-    this.sun.shadow.radius = CONFIG.render.shadowRadius;
+  buildDewBush(builder, x, y, z, tint) {
+    const cx = x + 0.5;
+    const cz = z + 0.5;
+    const leafDark = tint.setHex(0x3f8a25);
+    const leafLight = tint.setHex(0x6abe30);
+    const fruit = tint.setHex(0x7fe7ff);
 
-    const extent = CONFIG.render.shadowExtent;
-    const camera = this.sun.shadow.camera;
-    camera.left = -extent;
-    camera.right = extent;
-    camera.top = extent;
-    camera.bottom = -extent;
-    camera.near = 1;
-    camera.far = 260;
-    camera.updateProjectionMatrix();
-
-    this.sun.target.position.set(0, 0, 0);
-    this.scene.add(this.sun);
-    this.scene.add(this.sun.target);
-
-    this.hemi = new THREE.HemisphereLight(0xc9e8ff, 0x7f9355, 0.78);
-    this.scene.add(this.hemi);
+    const clumps = [
+      [0, 0.28, 0, 0.78, 0.55, 0.78, leafDark],
+      [0.22, 0.62, 0.12, 0.5, 0.45, 0.5, leafLight],
+      [-0.24, 0.7, -0.1, 0.46, 0.4, 0.46, leafDark],
+      [0.05, 0.95, -0.05, 0.42, 0.36, 0.42, leafLight],
+    ];
+    for (const [ox, oy, oz, sx, sy, sz, color] of clumps) {
+      builder.box(cx + ox, y + oy, cz + oz, sx, sy, sz, color);
+    }
+    builder.box(cx, y + 1.12, cz, 0.24, 0.24, 0.24, fruit);
+    builder.box(cx + 0.3, y + 0.55, cz + 0.18, 0.19, 0.19, 0.19, fruit);
+    builder.box(cx - 0.26, y + 0.42, cz + 0.24, 0.17, 0.17, 0.17, fruit);
   }
 
-  update(phase, dt) {
-    this.phase = phase;
-    const palette = samplePalette(phase);
-
-    const angle = phase * Math.PI * 2;
-    this.sunDirection.set(Math.cos(angle) * 0.86, Math.sin(angle), 0.36).normalize();
-
-    // Sun and moon travel opposite each other.
-    this.sunSprite.position.copy(this.sunDirection).multiplyScalar(S.radius * 0.8);
-    this.moonSprite.position.copy(this.sunDirection).multiplyScalar(-S.radius * 0.8);
-    this.sunSprite.material.color.copy(palette.sun);
-    this.sunSprite.material.opacity = Math.min(1, Math.max(0, this.sunDirection.y * 5 + 0.25));
-    this.moonSprite.material.opacity = Math.min(0.95, Math.max(0, -this.sunDirection.y * 4 + 0.15));
-
-    this.stars.material.opacity = palette.starOpacity;
-
-    // At night the moon becomes the key light so the garden is still readable.
-    const lightDirection = this.sunDirection.y > 0.03
-      ? this.sunDirection
-      : this.sunDirection.clone().multiplyScalar(-1);
-    this.sun.position.copy(lightDirection).multiplyScalar(95);
-    this.sun.color.copy(palette.light);
-    this.sun.intensity = palette.lightIntensity;
-    this.hemi.color.copy(palette.hemiSky);
-    this.hemi.groundColor.copy(palette.hemiGround);
-    this.hemi.intensity = palette.hemiIntensity;
-
-    this.scene.fog.color.copy(palette.fog);
-
-    this.paintClock += dt;
-    if (this.paintClock > 0.18 || dt === 0) {
-      this.paintClock = 0;
-      this.paintDome();
+  buildDewCrystal(builder, x, y, z, tint) {
+    const cx = x + 0.5;
+    const cz = z + 0.5;
+    const crystal = tint.setHex(0x9df1ff);
+    const core = tint.setHex(0x5fd4f0);
+    const shards = [
+      [0, 0.55, 0, 0.72, 1.25, 0.72, crystal],
+      [0.42, 0.36, -0.18, 0.42, 0.78, 0.42, core],
+      [-0.36, 0.3, 0.3, 0.36, 0.66, 0.36, crystal],
+      [0.1, 0.24, 0.4, 0.28, 0.5, 0.28, core],
+    ];
+    const matrix = new THREE.Matrix4();
+    const position = new THREE.Vector3();
+    const quaternion = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    for (const [ox, oy, oz, sx, sy, sz, color] of shards) {
+      position.set(cx + ox, y + oy, cz + oz);
+      scale.set(sx, sy, sz);
+      quaternion.setFromEuler(new THREE.Euler(0, (ox + oz) * 0.8, 0));
+      matrix.compose(position, quaternion, scale);
+      builder.geometry(this.unitOctahedron, matrix, color, 1.05);
     }
+  }
+
+  setHighlight(hit) {
+    if (hit) {
+      this.highlight.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
+      this.highlight.visible = true;
+    } else {
+      this.highlight.visible = false;
+    }
+  }
+
+  refreshDirtyChunks() {
+    if (this.world.dirtyChunks.size === 0) return;
+    for (const key of this.world.dirtyChunks) {
+      const [cx, cz] = key.split(',').map(Number);
+      this.buildChunk(cx, cz);
+    }
+    this.world.dirtyChunks.clear();
+  }
+
+  setTitleCamera(elapsed) {
+    const cfg = CONFIG.title;
+    const angle = elapsed * cfg.orbitSpeed;
+    this.camera.position.set(
+      Math.cos(angle) * cfg.orbitRadius,
+      cfg.orbitHeight,
+      Math.sin(angle) * cfg.orbitRadius,
+    );
+    this.camera.lookAt(0, cfg.lookAtY, 0);
+  }
+
+  setDayAngle(angle) {
+    this.dayAngle = angle;
+  }
+
+  updateDayCycle(dt, frozen = false) {
+    if (!frozen) this.time += dt;
+    const cycle = (this.time / CONFIG.sky.dayLength) * Math.PI * 2;
+    const angle = this.dayAngleStart + cycle;
+    this.dayAngle = angle;
+
+    const elevation = Math.sin(angle);
+    const day = smoothstep(-0.12, 0.24, elevation);
+    const golden = clamp01(1 - Math.abs(elevation - 0.16) / 0.34);
+
+    const sunDirection = new THREE.Vector3(
+      Math.cos(angle) * 0.92,
+      Math.sin(angle),
+      -0.34,
+    ).normalize();
+
+    const top = COLORS.nightTop.clone().lerp(COLORS.dayTop, day).lerp(COLORS.goldenTop, golden * 0.35);
+    const horizon = COLORS.nightHorizon
+      .clone()
+      .lerp(COLORS.dayHorizon, day)
+      .lerp(COLORS.goldenHorizon, golden * 0.8);
+    const bottom = COLORS.nightBottom
+      .clone()
+      .lerp(COLORS.dayBottom, day)
+      .lerp(COLORS.goldenBottom, golden * 0.6);
+
+    this.skyUniforms.topColor.value.copy(top);
+    this.skyUniforms.horizonColor.value.copy(horizon);
+    this.skyUniforms.bottomColor.value.copy(bottom);
+    this.skyUniforms.sunColor.value.copy(COLORS.sunDisc).lerp(COLORS.sunLow, golden * 0.7);
+    this.skyUniforms.sunDirection.value.copy(sunDirection);
+
+    this.scene.fog.color.copy(horizon);
+    this.renderer.setClearColor(horizon);
+
+    this.sunLight.color.copy(COLORS.sunLow).lerp(COLORS.sunHigh, day);
+    this.sunLight.intensity = 0.1 + 1.15 * day;
+    this.sunLight.position.copy(sunDirection).multiplyScalar(120).add(new THREE.Vector3(0, 12, 0));
+
+    this.ambient.intensity = 0.24 + 0.42 * day;
+    this.ambient.color.copy(horizon);
+    this.moonLight.intensity = 0.2 * (1 - day);
+
+    this.sunDisc.position.copy(sunDirection).multiplyScalar(520);
+    this.sunDisc.lookAt(0, 0, 0);
+    this.sunDisc.visible = elevation > -0.12;
+    this.sunDisc.material.opacity = clamp01((elevation + 0.12) * 5);
+
+    this.moonDisc.position.copy(sunDirection).multiplyScalar(-520);
+    this.moonDisc.lookAt(0, 0, 0);
+    this.moonDisc.visible = elevation < 0.16;
+    this.moonDisc.material.opacity = clamp01((0.16 - elevation) * 2.4) * 0.9;
+
+    this.starMaterial.opacity = clamp01(1 - day * 1.5) * 0.95;
+  }
+
+  update(dt, elapsed, frozen = false) {
+    this.updateDayCycle(dt, frozen);
+    this.refreshDirtyChunks();
 
     for (const cloud of this.clouds) {
-      cloud.mesh.position.x += S.wind.x * cloud.speed * dt;
-      cloud.mesh.position.z += S.wind.z * cloud.speed * dt;
-      cloud.bob += dt * 0.4;
-      cloud.mesh.position.y = cloud.baseY + Math.sin(cloud.bob) * 0.5;
-      const limit = S.cloudSpread + 40;
-      if (cloud.mesh.position.x > limit) cloud.mesh.position.x -= limit * 2;
-      if (cloud.mesh.position.z > limit) cloud.mesh.position.z -= limit * 2;
+      cloud.position.x += cloud.userData.speed * dt;
+      cloud.position.y += Math.sin(elapsed * 0.25 + cloud.userData.bob) * 0.02;
+      if (cloud.position.x > 210) cloud.position.x = -210;
     }
+    this.stars.rotation.y = elapsed * 0.004;
   }
 
-  setPhase(phase) {
-    this.phase = phase;
-    this.update(phase, 0);
+  resize() {
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, CONFIG.render.maxPixelRatio));
+    this.renderer.setSize(width, height);
   }
-}
 
-export function createRenderer(canvas) {
-  const renderer = new THREE.WebGLRenderer({
-    canvas,
-    antialias: true,
-    powerPreference: 'high-performance',
-  });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setSize(window.innerWidth, window.innerHeight, false);
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
-  return renderer;
+  render() {
+    this.renderer.render(this.scene, this.camera);
+  }
 }

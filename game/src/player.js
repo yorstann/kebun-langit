@@ -1,169 +1,164 @@
-// First-person controls: pointer lock, walking, gravity and voxel collision.
-
+// First-person controller: pointer-lock look, walking, sprinting, jumping and
+// axis-separated collision against the voxel island.
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 
-const P = CONFIG.player;
+const PLAYER = CONFIG.player;
+const EPS = 1e-4;
 
 export class Player {
-  constructor(camera, canvas) {
+  constructor(world, camera, canvas) {
+    this.world = world;
     this.camera = camera;
     this.canvas = canvas;
-    this.position = new THREE.Vector3(0.5, 6, 0.5);
+
+    this.position = new THREE.Vector3();
     this.velocity = new THREE.Vector3();
-    this.yaw = 0;
-    this.pitch = 0;
+    this.yaw = Math.PI / 4;
+    this.pitch = -0.08;
+    this.enabled = false;
     this.onGround = false;
     this.keys = new Set();
-    this.enabled = false;
-    this.locked = false;
-    this.onLockChange = null;
-    this.onRestart = null;
-    this.camera.rotation.order = 'YXZ';
+    this.onFall = null;
+
+    this.forward = new THREE.Vector3();
+    this.spawn();
     this.bindInput();
   }
 
-  spawnAt(world, lookAt = new THREE.Vector3(0, 0, 0)) {
-    const { x, y, z } = world.spawn;
-    this.position.set(x, y + 0.05, z);
+  spawn() {
+    const spawn = this.world.spawn;
+    this.position.set(spawn.x, spawn.y + 0.05, spawn.z);
     this.velocity.set(0, 0, 0);
-    this.onGround = false;
-    const dx = lookAt.x - this.position.x;
-    const dz = lookAt.z - this.position.z;
-    this.yaw = Math.atan2(-dx, -dz);
+    this.yaw = Math.PI / 4;
     this.pitch = -0.06;
-    this.syncCamera();
+    this.onGround = false;
+    this.applyCamera();
+  }
+
+  setEnabled(enabled) {
+    this.enabled = enabled;
+    if (!enabled) this.keys.clear();
   }
 
   bindInput() {
     window.addEventListener('keydown', (event) => {
-      if (event.repeat) return;
+      if (!this.enabled) return;
+      if (event.code === 'Space') event.preventDefault();
       this.keys.add(event.code);
-      if (event.code === 'Space' && this.enabled) event.preventDefault();
-      if (event.code === 'KeyR' && this.onRestart) this.onRestart();
     });
-    window.addEventListener('keyup', (event) => this.keys.delete(event.code));
+    window.addEventListener('keyup', (event) => {
+      this.keys.delete(event.code);
+    });
     window.addEventListener('blur', () => this.keys.clear());
 
-    document.addEventListener('pointerlockchange', () => {
-      this.locked = document.pointerLockElement === this.canvas;
-      if (this.onLockChange) this.onLockChange(this.locked);
-    });
-
     document.addEventListener('mousemove', (event) => {
-      if (!this.locked || !this.enabled) return;
-      this.yaw -= event.movementX * P.mouseSensitivity;
-      this.pitch -= event.movementY * P.mouseSensitivity;
-      this.pitch = Math.max(-P.pitchLimit, Math.min(P.pitchLimit, this.pitch));
+      if (!this.enabled || document.pointerLockElement !== this.canvas) return;
+      this.look(event.movementX, event.movementY);
     });
   }
 
-  requestLock() {
-    if (document.pointerLockElement !== this.canvas) {
-      const result = this.canvas.requestPointerLock();
-      if (result && typeof result.catch === 'function') result.catch(() => {});
-    }
+  look(dx, dy) {
+    const sensitivity = PLAYER.sensitivity;
+    this.yaw -= dx * sensitivity;
+    this.pitch -= dy * sensitivity;
+    const limit = Math.PI / 2 - 0.02;
+    this.pitch = Math.min(limit, Math.max(-limit, this.pitch));
   }
 
-  releaseLock() {
-    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
-  }
-
-  update(dt, world) {
-    if (!this.enabled) return;
-
+  update(dt) {
     const keys = this.keys;
-    const forward = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
-    const strafe = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
-    const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
-    const speed = sprint ? P.sprintSpeed : P.walkSpeed;
+    const forwardInput = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
+    const strafeInput = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
 
     const sin = Math.sin(this.yaw);
     const cos = Math.cos(this.yaw);
-    let wishX = -sin * forward + cos * strafe;
-    let wishZ = -cos * forward - sin * strafe;
-    const length = Math.hypot(wishX, wishZ);
-    if (length > 1e-4) {
-      wishX = (wishX / length) * speed;
-      wishZ = (wishZ / length) * speed;
-    } else {
-      wishX = 0;
-      wishZ = 0;
+    let wishX = -sin * forwardInput + cos * strafeInput;
+    let wishZ = -cos * forwardInput - sin * strafeInput;
+    const wishLength = Math.hypot(wishX, wishZ);
+    if (wishLength > 0) {
+      wishX /= wishLength;
+      wishZ /= wishLength;
     }
 
-    const grip = 1 - Math.exp(-P.acceleration * dt);
-    this.velocity.x += (wishX - this.velocity.x) * grip;
-    this.velocity.z += (wishZ - this.velocity.z) * grip;
+    const sprinting = keys.has('ShiftLeft') || keys.has('ShiftRight');
+    const speed = sprinting ? PLAYER.sprintSpeed : PLAYER.walkSpeed;
+    const blend = 1 - Math.exp(-PLAYER.accel * dt);
+    this.velocity.x += (wishX * speed - this.velocity.x) * blend;
+    this.velocity.z += (wishZ * speed - this.velocity.z) * blend;
 
     if (keys.has('Space') && this.onGround) {
-      this.velocity.y = P.jumpSpeed;
+      this.velocity.y = PLAYER.jumpSpeed;
       this.onGround = false;
     }
+    this.velocity.y -= PLAYER.gravity * dt;
 
-    this.velocity.y -= P.gravity * dt;
-    if (this.velocity.y < -P.terminalVelocity) this.velocity.y = -P.terminalVelocity;
+    const dx = this.velocity.x * dt;
+    const dy = this.velocity.y * dt;
+    const dz = this.velocity.z * dt;
+    const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)) / 0.3));
+    for (let i = 0; i < steps; i++) {
+      this.moveAxis('x', dx / steps);
+      this.moveAxis('z', dz / steps);
+      this.moveAxis('y', dy / steps);
+    }
 
-    this.moveAxis('x', this.velocity.x * dt, world);
-    this.moveAxis('z', this.velocity.z * dt, world);
-    this.moveAxis('y', this.velocity.y * dt, world);
+    this.onGround =
+      this.velocity.y <= 0.001 &&
+      this.world.isSolid(Math.floor(this.position.x), Math.floor(this.position.y - 0.04), Math.floor(this.position.z));
+    if (this.onGround && this.velocity.y < 0) this.velocity.y = 0;
 
-    this.syncCamera();
+    if (this.position.y < PLAYER.killY && this.onFall) this.onFall();
+
+    this.applyCamera();
   }
 
-  moveAxis(axis, delta, world) {
+  // Moves on one axis and pushes back out of any solid block it ends up inside.
+  moveAxis(axis, delta) {
     if (delta === 0) return;
-    const before = this.position[axis];
-    this.position[axis] = before + delta;
-    if (this.collides(world)) {
-      this.position[axis] = before;
-      if (axis === 'y') {
-        if (delta < 0) this.onGround = true;
-        this.velocity.y = 0;
-      } else {
-        this.velocity[axis] = 0;
-      }
-    } else if (axis === 'y' && delta < 0) {
-      this.onGround = false;
-    }
-  }
+    this.position[axis] += delta;
 
-  collides(world) {
-    const r = P.radius;
-    const x0 = Math.floor(this.position.x - r);
-    const x1 = Math.floor(this.position.x + r);
-    const z0 = Math.floor(this.position.z - r);
-    const z1 = Math.floor(this.position.z + r);
-    const y0 = Math.floor(this.position.y + 0.001);
-    const y1 = Math.floor(this.position.y + P.height);
-    for (let y = y0; y <= y1; y++) {
-      for (let z = z0; z <= z1; z++) {
-        for (let x = x0; x <= x1; x++) {
-          if (world.isSolid(x, y, z)) return true;
+    const { x, y, z } = this.position;
+    const radius = PLAYER.radius;
+    const height = PLAYER.height;
+    const minX = Math.floor(x - radius + EPS);
+    const maxX = Math.floor(x + radius - EPS);
+    const minY = Math.floor(y + EPS);
+    const maxY = Math.floor(y + height - EPS);
+    const minZ = Math.floor(z - radius + EPS);
+    const maxZ = Math.floor(z + radius - EPS);
+
+    let limit = null;
+    for (let bx = minX; bx <= maxX; bx++) {
+      for (let by = minY; by <= maxY; by++) {
+        for (let bz = minZ; bz <= maxZ; bz++) {
+          if (!this.world.isSolid(bx, by, bz)) continue;
+          if (axis === 'x') {
+            limit = delta > 0 ? Math.min(limit ?? Infinity, bx - radius) : Math.max(limit ?? -Infinity, bx + 1 + radius);
+          } else if (axis === 'y') {
+            limit = delta > 0 ? Math.min(limit ?? Infinity, by - height) : Math.max(limit ?? -Infinity, by + 1);
+          } else {
+            limit = delta > 0 ? Math.min(limit ?? Infinity, bz - radius) : Math.max(limit ?? -Infinity, bz + 1 + radius);
+          }
         }
       }
     }
-    return false;
+
+    if (limit !== null) {
+      if (delta > 0) this.position[axis] = Math.min(this.position[axis], limit - EPS);
+      else this.position[axis] = Math.max(this.position[axis], limit + EPS);
+      this.velocity[axis] = 0;
+      if (axis === 'y' && delta < 0) this.onGround = true;
+    }
   }
 
-  get eyePosition() {
-    return new THREE.Vector3(
-      this.position.x,
-      this.position.y + P.eyeHeight,
-      this.position.z,
-    );
+  applyCamera() {
+    this.camera.rotation.order = 'YXZ';
+    this.camera.position.set(this.position.x, this.position.y + PLAYER.eyeHeight, this.position.z);
+    this.camera.rotation.set(this.pitch, this.yaw, 0);
   }
 
-  syncCamera() {
-    this.camera.position.set(
-      this.position.x,
-      this.position.y + P.eyeHeight,
-      this.position.z,
-    );
-    this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
-  }
-
-  reset(world) {
-    this.spawnAt(world);
-    this.enabled = false;
+  getLookDirection(target = new THREE.Vector3()) {
+    return this.camera.getWorldDirection(target);
   }
 }
